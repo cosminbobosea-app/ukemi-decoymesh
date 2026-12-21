@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"sync"
@@ -60,11 +59,12 @@ func (b *trafficBudget) consume(n int, now time.Time) bool {
 }
 
 type labyrinth struct {
-	codec    *cursorCodec
-	budget   *trafficBudget
-	depthCap uint8
-	vocab    labyrinthVocab
-	metrics  *metrics
+	codec     *cursorCodec
+	budget    *trafficBudget
+	depthCap  uint8
+	vocab     labyrinthVocab
+	schemaKey []byte
+	metrics   *metrics
 }
 
 func newLabyrinth(keys keyring) *labyrinth {
@@ -78,10 +78,11 @@ func newLabyrinthWithDepth(keys keyring, depthCap uint8) *labyrinth {
 func newLabyrinthWithConfig(keys keyring, depthCap uint8, cfg *LabyrinthConfig) *labyrinth {
 	cap := clampDepthCap(depthCap)
 	return &labyrinth{
-		codec:    newCursorCodecWithDepth(keys, cap),
-		budget:   &trafficBudget{limit: maxLabyrinthBytesPerMin},
-		depthCap: cap,
-		vocab:    resolveLabyrinthVocab(cfg),
+		codec:     newCursorCodecWithDepth(keys, cap),
+		budget:    &trafficBudget{limit: maxLabyrinthBytesPerMin},
+		depthCap:  cap,
+		vocab:     resolveLabyrinthVocab(cfg),
+		schemaKey: keys.mac("schema", nil),
 	}
 }
 
@@ -189,41 +190,10 @@ func (l *labyrinth) respond(prefix, path, canaryID string, q url.Values, now tim
 	}
 	// Vary target size deterministically across [10 KiB, 24 KiB], well inside [8 KiB, 32 KiB].
 	target := (10 << 10) + int(binary.BigEndian.Uint16(seed[1:3]))%(14<<10)
-	page := synthPage{
-		Status: "ok",
-		Node:   fmt.Sprintf("%s-%s", l.vocab.nodePrefix, hex.EncodeToString(seed[3:7])),
-		Depth:  depth,
-		Links:  links,
-		Items:  buildItems(seed, depth, target, l.vocab),
-	}
-	out, err := json.Marshal(page)
-	if err != nil {
-		return devnullBody
-	}
-	for len(out)+1 < minLabyrinthBytes && len(page.Items) < maxLabyrinthItems {
-		for j := 0; j < 4 && len(page.Items) < maxLabyrinthItems; j++ {
-			page.Items = append(page.Items, buildItem(seed, depth, len(page.Items), l.vocab))
-		}
-		if out, err = json.Marshal(page); err != nil {
-			return devnullBody
-		}
-	}
-	for len(out)+1 > maxLabyrinthBytes && len(page.Items) > 1 {
-		step := 4
-		if len(page.Items) <= 8 {
-			step = 1
-		}
-		next := len(page.Items) - step
-		if next < 1 {
-			next = 1
-		}
-		page.Items = page.Items[:next]
-		if out, err = json.Marshal(page); err != nil {
-			return devnullBody
-		}
-	}
-	out = append(out, '\n')
-	if len(out) < minLabyrinthBytes || len(out) > maxLabyrinthBytes {
+	node := fmt.Sprintf("%s-%s", l.vocab.nodePrefix, hex.EncodeToString(seed[3:7]))
+	items := buildItems(seed, depth, target, l.vocab)
+	out, ok := marshalLabyrinthShape(l.schemaKey, l.vocab, path, node, depth, seed, links, items)
+	if !ok {
 		return devnullBody
 	}
 	if !l.budget.consume(len(out), now) {

@@ -81,6 +81,9 @@ func TestRenderCaddyConfEnforceShadowAndRotation(t *testing.T) {
 	if strings.Contains(defEnforce, "/healthz") {
 		t.Fatalf("caddy config must never route /healthz\n%s", defEnforce)
 	}
+	if !strings.Contains(defEnforce, "\thandle @decoy {") || strings.Contains(defEnforce, "\n    ") {
+		t.Fatalf("caddy config must use canonical tab indentation\n%s", defEnforce)
+	}
 
 	// Custom config + dual prefixes enforce mode (deduplicated, sorted, skipping subpaths).
 	rotEnforce, err := renderCaddyConfWithPrefixes([]string{newP, oldP}, cfg, false)
@@ -156,6 +159,8 @@ func TestRenderTraefikConfEnforceShadowRotationAndYAML(t *testing.T) {
 		"decoy-backend:",
 		`url: "http://${DECOY_ADDR}"`,
 		`path: "/healthz"`,
+		`interval: "2s"`,
+		`timeout: "1s"`,
 	} {
 		if !strings.Contains(defEnforce, want) {
 			t.Fatalf("traefik enforce missing %q\n%s", want, defEnforce)

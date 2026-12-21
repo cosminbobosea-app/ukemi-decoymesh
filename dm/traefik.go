@@ -80,8 +80,8 @@ func renderTraefikConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow b
 	b.WriteString("      loadBalancer:\n")
 	b.WriteString("        healthCheck:\n")
 	b.WriteString("          path: \"/healthz\"\n")
-	b.WriteString("          interval: \"5s\"\n")
-	b.WriteString("          timeout: \"2s\"\n")
+	b.WriteString("          interval: \"2s\"\n")
+	b.WriteString("          timeout: \"1s\"\n")
 	b.WriteString("        servers:\n")
 	b.WriteString("          - url: \"http://${DECOY_ADDR}\"\n")
 	return b.String(), nil

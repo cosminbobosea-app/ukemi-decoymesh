@@ -10,7 +10,7 @@ const (
 	maxLabyrinthTokenLen  = 64
 )
 
-// LabyrinthConfig defines optional anti-fingerprinting vocabulary overrides.
+// LabyrinthConfig defines optional anti-fingerprinting vocabulary and schema overrides.
 type LabyrinthConfig struct {
 	Routes         []string `json:"routes"`
 	Services       []string `json:"services"`
@@ -20,6 +20,8 @@ type LabyrinthConfig struct {
 	CursorParams   []string `json:"cursor_params"`
 	NodePrefix     string   `json:"node_prefix"`
 	RecordPrefix   string   `json:"record_prefix"`
+	SchemaStyle    string   `json:"schema_style,omitempty"`
+	Breadcrumbs    bool     `json:"breadcrumbs,omitempty"`
 }
 
 type labyrinthVocab struct {
@@ -31,6 +33,8 @@ type labyrinthVocab struct {
 	cursorParams   []string
 	nodePrefix     string
 	recordPrefix   string
+	schemaStyle    string
+	breadcrumbs    bool
 }
 
 // Validate enforces fail-fast bounds and strict character allowlists.
@@ -62,6 +66,9 @@ func (c *LabyrinthConfig) Validate() error {
 	}
 	if c.RecordPrefix != "" && !isValidIdent(c.RecordPrefix) {
 		return fmt.Errorf("labyrinth.record_prefix invalid: %q", c.RecordPrefix)
+	}
+	if !isValidSchemaStyle(c.SchemaStyle) {
+		return fmt.Errorf("labyrinth.schema_style invalid: %q", c.SchemaStyle)
 	}
 	return nil
 }
@@ -152,6 +159,7 @@ func resolveLabyrinthVocab(cfg *LabyrinthConfig) labyrinthVocab {
 		cursorParams:   cursorParams,
 		nodePrefix:     "node",
 		recordPrefix:   "rec",
+		schemaStyle:    "classic",
 	}
 	if cfg == nil {
 		return v
@@ -170,6 +178,10 @@ func resolveLabyrinthVocab(cfg *LabyrinthConfig) labyrinthVocab {
 	if cfg.RecordPrefix != "" {
 		v.recordPrefix = cfg.RecordPrefix
 	}
+	if cfg.SchemaStyle != "" {
+		v.schemaStyle = cfg.SchemaStyle
+	}
+	v.breadcrumbs = cfg.Breadcrumbs
 	return v
 }
 
