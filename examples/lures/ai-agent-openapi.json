@@ -5,6 +5,10 @@
     "canary_ttl_hours": 720,
     "labyrinth_depth_cap": 20
   },
+  "seeded_sources": [
+    "prod-db-canary",
+    "ci-pipeline-secret"
+  ],
   "labyrinth": {
     "routes": [
       "v2/accounts/entries",
@@ -41,7 +45,10 @@
       "next_id"
     ],
     "node_prefix": "shard",
-    "record_prefix": "ent"
+    "record_prefix": "ent",
+    "schema_style": "auto",
+    "breadcrumbs": true,
+    "replay_delay_ms": 400
   },
   "lures": [
     {

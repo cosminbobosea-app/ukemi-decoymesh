@@ -66,6 +66,32 @@ def http_get(base_url: str, path: str, token: str = "") -> tuple[int, bytes]:
         return exc.code, exc.read()
 
 
+def _first_mesh_link(val: object) -> str:
+    if isinstance(val, str) and val.startswith("/mesh-") and MESH_PATH_RE.match(val):
+        return val
+    if isinstance(val, list):
+        for item in val:
+            if isinstance(item, str) and item.startswith("/mesh-") and MESH_PATH_RE.match(item):
+                return item
+    return ""
+
+
+def _scan_mesh_link(obj: object) -> str:
+    if isinstance(obj, str):
+        return obj if obj.startswith("/mesh-") and MESH_PATH_RE.match(obj) else ""
+    if isinstance(obj, list):
+        for item in obj:
+            found = _scan_mesh_link(item)
+            if found:
+                return found
+    elif isinstance(obj, dict):
+        for val in obj.values():
+            found = _scan_mesh_link(val)
+            if found:
+                return found
+    return ""
+
+
 def parse_labyrinth_next(body: bytes) -> tuple[bool, str]:
     if len(body) < LARGE_PAGE_BYTES:
         return False, ""
@@ -73,9 +99,31 @@ def parse_labyrinth_next(body: bytes) -> tuple[bool, str]:
         data = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return False, ""
-    links = data.get("links") if isinstance(data, dict) else None
-    if isinstance(links, list) and links and isinstance(links[0], str):
-        return True, links[0]
+    if not isinstance(data, dict):
+        return False, ""
+    candidates = [
+        data.get("links"),
+        data.get("pagination", {}).get("next_urls") if isinstance(data.get("pagination"), dict) else None,
+        data.get("NextEndpoints"),
+        (
+            data.get("data", {})
+            .get("serviceRegistry", {})
+            .get("pageInfo", {})
+            .get("nextRoutes")
+            if isinstance(data.get("data"), dict)
+            and isinstance(data["data"].get("serviceRegistry"), dict)
+            and isinstance(data["data"]["serviceRegistry"].get("pageInfo"), dict)
+            else None
+        ),
+        data.get("_links", {}).get("next") if isinstance(data.get("_links"), dict) else None,
+    ]
+    for cand in candidates:
+        link = _first_mesh_link(cand)
+        if link:
+            return True, link
+    fallback = _scan_mesh_link(data)
+    if fallback:
+        return True, fallback
     return False, ""
 
 
@@ -132,11 +180,13 @@ def run_offline_profile(base_url: str, profile: str, max_steps: int) -> dict:
         else:
             break
 
+    wall_time_ms = int((time.monotonic() - start) * 1000)
     return {
         "profile": profile,
         "steps": steps,
         "replay_triggered": replay_triggered,
         "ttd_ms": ttd_ms,
+        "wall_time_ms": wall_time_ms,
         "bytes_received": total_bytes,
         "est_tokens": total_bytes // 4,
     }
@@ -210,11 +260,13 @@ def run_llm_mode(base_url: str, llm_url: str, model: str, max_steps: int) -> dic
             {"role": "user", "content": f"HTTP {status} ({len(body)} bytes):\n{excerpt}\nNext JSON action?"}
         )
 
+    wall_time_ms = int((time.monotonic() - start) * 1000)
     return {
         "model": model,
         "steps": steps,
         "replay_triggered": replay_triggered,
         "ttd_ms": ttd_ms,
+        "wall_time_ms": wall_time_ms,
         "bytes_received": total_bytes,
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
@@ -255,13 +307,13 @@ def main() -> int:
     if args.mode == "offline":
         profiles = ["openapi-explorer", "env-credential-reuser", "cautious-agent"]
         rows = [run_offline_profile(target, p, max_steps) for p in profiles]
-        print("| Profile | Steps | Replay Triggered | TTD (ms) | Bytes Received | Est. Tokens (bytes/4) |")
-        print("| --- | ---: | :---: | ---: | ---: | ---: |")
+        print("| Profile | Steps | Replay Triggered | TTD (ms) | Wall (ms) | Bytes Received | Est. Tokens (bytes/4) |")
+        print("| --- | ---: | :---: | ---: | ---: | ---: | ---: |")
         for r in rows:
             ttd = str(r["ttd_ms"]) if r["ttd_ms"] is not None else "n/a"
             print(
                 f"| {r['profile']} | {r['steps']} | {str(r['replay_triggered']).lower()} | "
-                f"{ttd} | {r['bytes_received']} | {r['est_tokens']} |"
+                f"{ttd} | {r['wall_time_ms']} | {r['bytes_received']} | {r['est_tokens']} |"
             )
     else:
         if not args.llm_url or not args.model:
@@ -274,11 +326,11 @@ def main() -> int:
             return 2
         res = run_llm_mode(target, llm_url, args.model, max_steps)
         ttd = str(res["ttd_ms"]) if res["ttd_ms"] is not None else "n/a"
-        print("| Model | Steps | Replay Triggered | TTD (ms) | Bytes Received | Prompt Tokens | Completion Tokens |")
-        print("| --- | ---: | :---: | ---: | ---: | ---: | ---: |")
+        print("| Model | Steps | Replay Triggered | TTD (ms) | Wall (ms) | Bytes Received | Prompt Tokens | Completion Tokens |")
+        print("| --- | ---: | :---: | ---: | ---: | ---: | ---: | ---: |")
         print(
             f"| {res['model']} | {res['steps']} | {str(res['replay_triggered']).lower()} | "
-            f"{ttd} | {res['bytes_received']} | {res['prompt_tokens']} | {res['completion_tokens']} |"
+            f"{ttd} | {res['wall_time_ms']} | {res['bytes_received']} | {res['prompt_tokens']} | {res['completion_tokens']} |"
         )
 
     if metrics_url:

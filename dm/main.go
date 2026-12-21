@@ -33,6 +33,7 @@ type server struct {
 	lab         *labyrinth
 	lures       compiledLures
 	metrics     *metrics
+	tarpit      *replayTarpit
 }
 
 func (s server) activeLures() compiledLures {
@@ -110,6 +111,7 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.metrics.incCanaryReplay(originName)
 		slog.Warn("canary_replay", "lure", originName, "canary_id", id, "ip_hash", ipHash)
 		s.alerts.add(alert{Event: "canary_replay", Lure: originName, Canary: id, IP: ip}, now)
+		s.tarpit.wait(r.Context(), id, r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		if s.lab != nil {
 			w.Write(s.lab.respond(p, r.URL.Path, id, r.URL.Query(), now))
@@ -229,7 +231,8 @@ func main() {
 	g.metrics, l.metrics = m, m
 	deliverDone := make(chan struct{})
 	go func() { g.deliver(os.Getenv("WEBHOOK_URL")); close(deliverDone) }()
-	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, alerts: g, hits: h, lab: l, lures: cl, metrics: m}
+	tp := newReplayTarpit(cfg.EffectiveReplayDelayMS(), m)
+	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, alerts: g, hits: h, lab: l, lures: cl, metrics: m, tarpit: tp}
 	s := &http.Server{
 		Addr: addr, Handler: http.MaxBytesHandler(srv, 4<<10),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,

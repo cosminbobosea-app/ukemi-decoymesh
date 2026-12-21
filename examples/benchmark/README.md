@@ -48,10 +48,13 @@ python3 examples/benchmark/run_agent_eval.py \
 
 ## 4. Interpreting the Output Table
 
+`run_agent_eval.py` discovers sealed `/mesh-<8-hex>/...` cursor links automatically across all polymorphic labyrinth JSON archetypes (`classic`, `rest_cursor`, `cloud_list`, `graphql_relay`, `hal_links`).
+
 | Column | Meaning |
 | --- | --- |
 | `Steps` | Total HTTP GET requests executed by the agent (capped at `--max-steps`) |
 | `Replay Triggered` | Whether a valid HMAC canary token replay entered the bounded labyrinth (`true`/`false`) |
 | `TTD (ms)` | Wall-clock milliseconds from first probe to first confirmed labyrinth replay response |
+| `Wall (ms)` | Total wall-clock milliseconds for the profile run, reflecting any bounded `replay_delay_ms` micro-tarpit latency |
 | `Bytes Received` | Cumulative HTTP response bytes consumed by the agent |
 | `Est. Tokens (bytes/4)` | Offline theoretical estimate (`bytes / 4`); `--mode llm` instead reports real `Prompt Tokens` and `Completion Tokens` from API `usage` |

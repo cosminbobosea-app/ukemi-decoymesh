@@ -43,6 +43,8 @@ type metrics struct {
 	labBudgetExhausted atomic.Uint64
 	alertsSent         atomic.Uint64
 	alertsDropped      atomic.Uint64
+	tarpitDelayed      atomic.Uint64
+	tarpitBypassed     atomic.Uint64
 	version            string
 }
 
@@ -129,6 +131,18 @@ func (m *metrics) incAlertDropped() {
 	}
 }
 
+func (m *metrics) incTarpitDelayed() {
+	if m != nil {
+		m.tarpitDelayed.Add(1)
+	}
+}
+
+func (m *metrics) incTarpitBypassed() {
+	if m != nil {
+		m.tarpitBypassed.Add(1)
+	}
+}
+
 func escapePromLabel(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)
@@ -156,6 +170,8 @@ func (m *metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "# HELP decoymesh_labyrinth_budget_exhausted_total Total labyrinth requests rejected by traffic budget.\n# TYPE decoymesh_labyrinth_budget_exhausted_total counter\ndecoymesh_labyrinth_budget_exhausted_total %d\n", m.labBudgetExhausted.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_alerts_sent_total Total webhook alerts delivered with HTTP 2xx.\n# TYPE decoymesh_alerts_sent_total counter\ndecoymesh_alerts_sent_total %d\n", m.alertsSent.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_alerts_dropped_total Total webhook alerts dropped by rate cap or queue limit.\n# TYPE decoymesh_alerts_dropped_total counter\ndecoymesh_alerts_dropped_total %d\n", m.alertsDropped.Load())
+	fmt.Fprintf(&b, "# HELP decoymesh_tarpit_delayed_total Total verified canary replays delayed by the bounded micro-tarpit.\n# TYPE decoymesh_tarpit_delayed_total counter\ndecoymesh_tarpit_delayed_total %d\n", m.tarpitDelayed.Load())
+	fmt.Fprintf(&b, "# HELP decoymesh_tarpit_bypassed_total Total verified canary replays that bypassed the tarpit when concurrency cap was saturated.\n# TYPE decoymesh_tarpit_bypassed_total counter\ndecoymesh_tarpit_bypassed_total %d\n", m.tarpitBypassed.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_info Static build metadata for DecoyMesh.\n# TYPE decoymesh_info gauge\ndecoymesh_info{version=\"%s\"} 1\n", escapePromLabel(m.version))
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

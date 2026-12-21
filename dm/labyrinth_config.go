@@ -22,6 +22,7 @@ type LabyrinthConfig struct {
 	RecordPrefix   string   `json:"record_prefix"`
 	SchemaStyle    string   `json:"schema_style,omitempty"`
 	Breadcrumbs    bool     `json:"breadcrumbs,omitempty"`
+	ReplayDelayMS  int      `json:"replay_delay_ms,omitempty"`
 }
 
 type labyrinthVocab struct {
@@ -69,6 +70,9 @@ func (c *LabyrinthConfig) Validate() error {
 	}
 	if !isValidSchemaStyle(c.SchemaStyle) {
 		return fmt.Errorf("labyrinth.schema_style invalid: %q", c.SchemaStyle)
+	}
+	if c.ReplayDelayMS < 0 || c.ReplayDelayMS > maxReplayDelayMS {
+		return fmt.Errorf("labyrinth.replay_delay_ms %d out of range (0..%d)", c.ReplayDelayMS, maxReplayDelayMS)
 	}
 	return nil
 }
@@ -199,4 +203,15 @@ func (c *LuresConfig) EffectiveLabyrinth() *LabyrinthConfig {
 		return nil
 	}
 	return c.Labyrinth
+}
+
+// EffectiveReplayDelayMS returns the configured verified-replay delay in ms (default 0).
+func (c *LuresConfig) EffectiveReplayDelayMS() int {
+	if c == nil || c.Labyrinth == nil || c.Labyrinth.ReplayDelayMS <= 0 {
+		return 0
+	}
+	if c.Labyrinth.ReplayDelayMS > maxReplayDelayMS {
+		return maxReplayDelayMS
+	}
+	return c.Labyrinth.ReplayDelayMS
 }
