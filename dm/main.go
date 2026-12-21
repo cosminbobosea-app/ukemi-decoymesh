@@ -231,7 +231,7 @@ func main() {
 		addr = "127.0.0.1:8080"
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
-	g, h, l := newAggregator(), newHitAggregator(nil), newLabyrinthWithDepth(keys, cfg.EffectiveDepthCap())
+	g, h, l := newAggregator(), newHitAggregator(nil), newLabyrinthWithConfig(keys, cfg.EffectiveDepthCap(), cfg.EffectiveLabyrinth())
 	go g.deliver(os.Getenv("WEBHOOK_URL"))
 	go func() {
 		for now := range time.Tick(5 * time.Second) {

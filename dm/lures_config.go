@@ -17,9 +17,10 @@ const (
 
 // LuresConfig defines the top-level JSON schema for dynamic decoy lures.
 type LuresConfig struct {
-	Version  int          `json:"version"`
-	Defaults LureDefaults `json:"defaults"`
-	Lures    []LureDef    `json:"lures"`
+	Version   int              `json:"version"`
+	Defaults  LureDefaults     `json:"defaults"`
+	Labyrinth *LabyrinthConfig `json:"labyrinth,omitempty"`
+	Lures     []LureDef        `json:"lures"`
 }
 
 // LureDefaults holds default properties inherited by individual lures.
@@ -82,6 +83,9 @@ func (c *LuresConfig) Validate() error {
 	}
 	if d := c.Defaults.LabyrinthDepthCap; d < 0 || d > maxLabyrinthDepth {
 		return fmt.Errorf("defaults.labyrinth_depth_cap %d out of range (0..%d)", d, maxLabyrinthDepth)
+	}
+	if err := c.Labyrinth.Validate(); err != nil {
+		return err
 	}
 	if len(c.Lures) == 0 {
 		return errors.New("lures config must define at least one lure")
@@ -185,14 +189,6 @@ func (c *LuresConfig) CanaryMaxAgeDays() int {
 	return (c.Defaults.CanaryTTLHours + 23) / 24
 }
 
-// EffectiveDepthCap returns the configured labyrinth depth cap (default 20).
-func (c *LuresConfig) EffectiveDepthCap() uint8 {
-	if c == nil || c.Defaults.LabyrinthDepthCap <= 0 || c.Defaults.LabyrinthDepthCap > maxLabyrinthDepth {
-		return maxLabyrinthDepth
-	}
-	return uint8(c.Defaults.LabyrinthDepthCap)
-}
-
 // RenderBody joins BodyLines with "\n" and injects token when enabled.
 func (l LureDef) RenderBody(token string) string {
 	body := strings.Join(l.BodyLines, "\n")
@@ -235,16 +231,15 @@ func compileLures(cfg *LuresConfig) compiledLures {
 		key := l.Method + " " + l.Path
 		res.byRoute[key] = l
 		var code byte
-		if l.Path == "/.env" && !hasEnv {
+		switch {
+		case l.Path == "/.env" && !hasEnv:
 			code, hasEnv = 1, true
-		} else if l.Path == "/.git/config" && !hasGit {
+		case l.Path == "/.git/config" && !hasGit:
 			code, hasGit = 2, true
-		} else {
-			code = nextCode
-			nextCode++
+		default:
+			code, nextCode = nextCode, nextCode+1
 		}
-		res.codes[key] = code
-		res.names[code] = l.ID
+		res.codes[key], res.names[code] = code, l.ID
 	}
 	return res
 }

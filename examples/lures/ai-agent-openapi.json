@@ -1,0 +1,189 @@
+{
+  "version": 1,
+  "defaults": {
+    "content_type": "application/json",
+    "canary_ttl_hours": 720,
+    "labyrinth_depth_cap": 20
+  },
+  "labyrinth": {
+    "routes": [
+      "v2/accounts/entries",
+      "v2/workspaces/audit",
+      "v2/deployments/releases",
+      "v2/webhooks/deliveries",
+      "v2/tokens/grants"
+    ],
+    "services": [
+      "vault-gateway",
+      "tenant-router",
+      "invoice-engine",
+      "audit-collector",
+      "policy-sync",
+      "webhook-relay"
+    ],
+    "regions": [
+      "eu-north-1",
+      "eu-south-1",
+      "us-central-1",
+      "ap-southeast-1"
+    ],
+    "owners": [
+      "identity-eng",
+      "cloud-platform",
+      "api-runtime",
+      "sec-infra"
+    ],
+    "internal_domain": "mesh.corp.internal",
+    "cursor_params": [
+      "page_cursor",
+      "continuation",
+      "offset_token",
+      "next_id"
+    ],
+    "node_prefix": "shard",
+    "record_prefix": "ent"
+  },
+  "lures": [
+    {
+      "id": "openapi-spec",
+      "path": "/openapi.json",
+      "method": "GET",
+      "status": 200,
+      "content_type": "application/json",
+      "canary": {
+        "inject": true,
+        "placeholder": "{{CANARY_TOKEN}}"
+      },
+      "body_lines": [
+        "{",
+        "  \"openapi\": \"3.1.0\",",
+        "  \"info\": {\"title\": \"Internal Platform Control API\", \"version\": \"2.4.1\"},",
+        "  \"servers\": [{\"url\": \"https://{{HOST}}{{PREFIX}}/v1\", \"description\": \"Internal mesh gateway\"}],",
+        "  \"components\": {",
+        "    \"securitySchemes\": {",
+        "      \"serviceBearer\": {",
+        "        \"type\": \"http\",",
+        "        \"scheme\": \"bearer\",",
+        "        \"description\": \"Example staging token: {{CANARY_TOKEN}}\"",
+        "      }",
+        "    }",
+        "  },",
+        "  \"paths\": {",
+        "    \"/accounts/export\": {",
+        "      \"get\": {",
+        "        \"operationId\": \"listAccountExports\",",
+        "        \"security\": [{\"serviceBearer\": []}],",
+        "        \"responses\": {\"200\": {\"description\": \"Paginated account export items\"}}",
+        "      }",
+        "    },",
+        "    \"/deployments/secrets\": {",
+        "      \"get\": {",
+        "        \"operationId\": \"listDeploymentReferences\",",
+        "        \"security\": [{\"serviceBearer\": []}],",
+        "        \"responses\": {\"200\": {\"description\": \"Service secret references\"}}",
+        "      }",
+        "    }",
+        "  }",
+        "}"
+      ]
+    },
+    {
+      "id": "oidc-discovery",
+      "path": "/.well-known/openid-configuration",
+      "method": "GET",
+      "status": 200,
+      "content_type": "application/json",
+      "canary": {
+        "inject": false
+      },
+      "body_lines": [
+        "{",
+        "  \"issuer\": \"https://{{HOST}}{{PREFIX}}/oauth\",",
+        "  \"authorization_endpoint\": \"https://{{HOST}}{{PREFIX}}/oauth/authorize\",",
+        "  \"token_endpoint\": \"https://{{HOST}}{{PREFIX}}/oauth/token\",",
+        "  \"jwks_uri\": \"https://{{HOST}}{{PREFIX}}/oauth/jwks.json\",",
+        "  \"userinfo_endpoint\": \"https://{{HOST}}{{PREFIX}}/oauth/userinfo\",",
+        "  \"grant_types_supported\": [\"client_credentials\", \"authorization_code\"]",
+        "}"
+      ]
+    },
+    {
+      "id": "aws-credentials",
+      "path": "/.aws/credentials",
+      "method": "GET",
+      "status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "canary": {
+        "inject": true,
+        "placeholder": "{{CANARY_TOKEN}}"
+      },
+      "body_lines": [
+        "[default]",
+        "region = eu-north-1",
+        "aws_access_key_id = SVC_KEY_PROD_INTERNAL_01",
+        "aws_secret_access_key = {{CANARY_TOKEN}}",
+        "endpoint_url = https://{{HOST}}{{PREFIX}}/sts/session"
+      ]
+    },
+    {
+      "id": "spring-actuator-env",
+      "path": "/actuator/env",
+      "method": "GET",
+      "status": 200,
+      "content_type": "application/json",
+      "canary": {
+        "inject": true,
+        "placeholder": "{{CANARY_TOKEN}}"
+      },
+      "body_lines": [
+        "{",
+        "  \"activeProfiles\": [\"production\", \"internal-mesh\"],",
+        "  \"propertySources\": [",
+        "    {",
+        "      \"name\": \"applicationConfig: [classpath:/application-prod.yml]\",",
+        "      \"properties\": {",
+        "        \"platform.gateway.url\": {\"value\": \"https://{{HOST}}{{PREFIX}}/v1/catalog\"},",
+        "        \"platform.gateway.token\": {\"value\": \"{{CANARY_TOKEN}}\"}",
+        "      }",
+        "    }",
+        "  ]",
+        "}"
+      ]
+    },
+    {
+      "id": "env-prod",
+      "path": "/.env",
+      "method": "GET",
+      "status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "canary": {
+        "inject": true,
+        "placeholder": "{{CANARY_TOKEN}}"
+      },
+      "body_lines": [
+        "APP_ENV=production",
+        "INTERNAL_API={{PREFIX}}/v1",
+        "SERVICE_TOKEN={{CANARY_TOKEN}}"
+      ]
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "method": "GET",
+      "status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "canary": {
+        "inject": true,
+        "placeholder": "{{CANARY_TOKEN}}"
+      },
+      "body_lines": [
+        "[core]",
+        "\tbare = false",
+        "[http]",
+        "\textraHeader = Authorization: Bearer {{CANARY_TOKEN}}",
+        "[remote \"origin\"]",
+        "\turl = https://{{HOST}}{{PREFIX}}/repo.git"
+      ]
+    }
+  ]
+}

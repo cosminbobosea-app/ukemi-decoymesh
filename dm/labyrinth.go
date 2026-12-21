@@ -15,6 +15,7 @@ const (
 	minLabyrinthBytes       = 8 << 10  // 8 KiB
 	maxLabyrinthBytes       = 32 << 10 // 32 KiB hard cap
 	maxLabyrinthBytesPerMin = 8 << 20  // 8 MiB/min global traffic budget
+	maxLabyrinthItems       = 256
 )
 
 var (
@@ -62,18 +63,24 @@ type labyrinth struct {
 	codec    *cursorCodec
 	budget   *trafficBudget
 	depthCap uint8
+	vocab    labyrinthVocab
 }
 
 func newLabyrinth(keys keyring) *labyrinth {
-	return newLabyrinthWithDepth(keys, maxLabyrinthDepth)
+	return newLabyrinthWithConfig(keys, maxLabyrinthDepth, nil)
 }
 
 func newLabyrinthWithDepth(keys keyring, depthCap uint8) *labyrinth {
+	return newLabyrinthWithConfig(keys, depthCap, nil)
+}
+
+func newLabyrinthWithConfig(keys keyring, depthCap uint8, cfg *LabyrinthConfig) *labyrinth {
 	cap := clampDepthCap(depthCap)
 	return &labyrinth{
 		codec:    newCursorCodecWithDepth(keys, cap),
 		budget:   &trafficBudget{limit: maxLabyrinthBytesPerMin},
 		depthCap: cap,
+		vocab:    resolveLabyrinthVocab(cfg),
 	}
 }
 
@@ -97,7 +104,11 @@ type synthPage struct {
 }
 
 func extractCursor(q url.Values) (string, bool) {
-	for _, k := range cursorParams {
+	return extractCursorWithParams(q, cursorParams)
+}
+
+func extractCursorWithParams(q url.Values, params []string) (string, bool) {
+	for _, k := range params {
 		if q.Has(k) {
 			return q.Get(k), true
 		}
@@ -109,7 +120,7 @@ func nodeSeed(canaryID string, depth uint8, path string) [32]byte {
 	return sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%s", canaryID, depth, path)))
 }
 
-func buildLinks(codec *cursorCodec, prefix, canaryID string, nextDepth uint8, seed [32]byte, now time.Time) ([]string, bool) {
+func buildLinks(codec *cursorCodec, prefix, canaryID string, nextDepth uint8, seed [32]byte, now time.Time, v labyrinthVocab) ([]string, bool) {
 	count := 2 + int(seed[0]%2) // 2 or 3 links per response
 	links := make([]string, 0, count)
 	for i := 0; i < count; i++ {
@@ -118,38 +129,39 @@ func buildLinks(codec *cursorCodec, prefix, canaryID string, nextDepth uint8, se
 			return nil, false
 		}
 		h := sha256.Sum256(append(seed[:], byte(i+1)))
-		route := nodeRoutes[int(h[0])%len(nodeRoutes)]
-		param := cursorParams[int(h[1])%len(cursorParams)]
+		route := v.routes[int(h[0])%len(v.routes)]
+		param := v.cursorParams[int(h[1])%len(v.cursorParams)]
 		shard := fmt.Sprintf("shard-%02x", h[2])
 		links = append(links, fmt.Sprintf("%s/%s/%s?%s=%s", prefix, route, shard, param, tok))
 	}
 	return links, true
 }
 
-func buildItems(seed [32]byte, depth uint8, target int) []synthItem {
-	// Roughly 250-300 JSON bytes per item; build deterministically up to target size.
+func buildItem(seed [32]byte, depth uint8, idx int, v labyrinthVocab) synthItem {
+	var in [36]byte
+	copy(in[:32], seed[:])
+	binary.BigEndian.PutUint32(in[32:], uint32(idx))
+	h := sha256.Sum256(in[:])
+	svc := v.services[int(h[0])%len(v.services)]
+	reg := v.regions[int(h[1])%len(v.regions)]
+	own := v.owners[int(h[2])%len(v.owners)]
+	return synthItem{
+		ID:       fmt.Sprintf("%s-%02d-%s", v.recordPrefix, depth, hex.EncodeToString(h[25:29])),
+		Service:  svc,
+		Region:   reg,
+		Owner:    own,
+		Revision: "r-" + hex.EncodeToString(h[3:9]),
+		Digest:   hex.EncodeToString(h[9:25]),
+		Endpoint: fmt.Sprintf("https://%s.%s.%s/v1/state/%s", svc, reg, v.internalDomain, hex.EncodeToString(h[29:32])),
+		Labels:   map[string]string{"tier": "internal", "zone": reg, "pool": fmt.Sprintf("p%02d", h[3]%16)},
+	}
+}
+
+func buildItems(seed [32]byte, depth uint8, target int, v labyrinthVocab) []synthItem {
 	est := target/260 + 4
 	items := make([]synthItem, 0, est)
 	for i := 0; i < est; i++ {
-		var in [36]byte
-		copy(in[:32], seed[:])
-		binary.BigEndian.PutUint32(in[32:], uint32(i))
-		h := sha256.Sum256(in[:])
-		svc := svcNames[int(h[0])%len(svcNames)]
-		reg := regionNames[int(h[1])%len(regionNames)]
-		own := ownerTeams[int(h[2])%len(ownerTeams)]
-		rev := hex.EncodeToString(h[3:9])
-		dig := hex.EncodeToString(h[9:25])
-		items = append(items, synthItem{
-			ID:       fmt.Sprintf("rec-%02d-%s", depth, hex.EncodeToString(h[25:29])),
-			Service:  svc,
-			Region:   reg,
-			Owner:    own,
-			Revision: "r-" + rev,
-			Digest:   dig,
-			Endpoint: fmt.Sprintf("https://%s.%s.svc.internal/v1/state/%s", svc, reg, hex.EncodeToString(h[29:32])),
-			Labels:   map[string]string{"tier": "internal", "zone": reg, "pool": fmt.Sprintf("p%02d", h[3]%16)},
-		})
+		items = append(items, buildItem(seed, depth, i, v))
 	}
 	return items
 }
@@ -157,7 +169,7 @@ func buildItems(seed [32]byte, depth uint8, target int) []synthItem {
 func (l *labyrinth) respond(prefix, path, canaryID string, q url.Values, now time.Time) []byte {
 	var depth uint8
 	cap := clampDepthCap(l.depthCap)
-	if raw, has := extractCursor(q); has {
+	if raw, has := extractCursorWithParams(q, l.vocab.cursorParams); has {
 		d, ok := l.codec.open(raw, canaryID, now)
 		if !ok || d >= cap {
 			return devnullBody
@@ -169,7 +181,7 @@ func (l *labyrinth) respond(prefix, path, canaryID string, q url.Values, now tim
 		return devnullBody
 	}
 	seed := nodeSeed(canaryID, depth, path)
-	links, ok := buildLinks(l.codec, prefix, canaryID, depth+1, seed, now)
+	links, ok := buildLinks(l.codec, prefix, canaryID, depth+1, seed, now, l.vocab)
 	if !ok {
 		return devnullBody
 	}
@@ -177,27 +189,39 @@ func (l *labyrinth) respond(prefix, path, canaryID string, q url.Values, now tim
 	target := (10 << 10) + int(binary.BigEndian.Uint16(seed[1:3]))%(14<<10)
 	page := synthPage{
 		Status: "ok",
-		Node:   fmt.Sprintf("node-%s", hex.EncodeToString(seed[3:7])),
+		Node:   fmt.Sprintf("%s-%s", l.vocab.nodePrefix, hex.EncodeToString(seed[3:7])),
 		Depth:  depth,
 		Links:  links,
-		Items:  buildItems(seed, depth, target),
+		Items:  buildItems(seed, depth, target, l.vocab),
 	}
 	out, err := json.Marshal(page)
 	if err != nil {
 		return devnullBody
 	}
+	for len(out)+1 < minLabyrinthBytes && len(page.Items) < maxLabyrinthItems {
+		for j := 0; j < 4 && len(page.Items) < maxLabyrinthItems; j++ {
+			page.Items = append(page.Items, buildItem(seed, depth, len(page.Items), l.vocab))
+		}
+		if out, err = json.Marshal(page); err != nil {
+			return devnullBody
+		}
+	}
 	for len(out)+1 > maxLabyrinthBytes && len(page.Items) > 1 {
-		page.Items = page.Items[:len(page.Items)-4]
-		out, err = json.Marshal(page)
-		if err != nil {
+		step := 4
+		if len(page.Items) <= 8 {
+			step = 1
+		}
+		next := len(page.Items) - step
+		if next < 1 {
+			next = 1
+		}
+		page.Items = page.Items[:next]
+		if out, err = json.Marshal(page); err != nil {
 			return devnullBody
 		}
 	}
 	out = append(out, '\n')
-	if len(out) < minLabyrinthBytes || len(out) > maxLabyrinthBytes {
-		return devnullBody
-	}
-	if !l.budget.consume(len(out), now) {
+	if len(out) < minLabyrinthBytes || len(out) > maxLabyrinthBytes || !l.budget.consume(len(out), now) {
 		return devnullBody
 	}
 	return out
