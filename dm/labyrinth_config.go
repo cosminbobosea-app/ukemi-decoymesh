@@ -12,17 +12,18 @@ const (
 
 // LabyrinthConfig defines optional anti-fingerprinting vocabulary and schema overrides.
 type LabyrinthConfig struct {
-	Routes         []string `json:"routes"`
-	Services       []string `json:"services"`
-	Regions        []string `json:"regions"`
-	Owners         []string `json:"owners"`
-	InternalDomain string   `json:"internal_domain"`
-	CursorParams   []string `json:"cursor_params"`
-	NodePrefix     string   `json:"node_prefix"`
-	RecordPrefix   string   `json:"record_prefix"`
-	SchemaStyle    string   `json:"schema_style,omitempty"`
-	Breadcrumbs    bool     `json:"breadcrumbs,omitempty"`
-	ReplayDelayMS  int      `json:"replay_delay_ms,omitempty"`
+	Routes            []string `json:"routes"`
+	Services          []string `json:"services"`
+	Regions           []string `json:"regions"`
+	Owners            []string `json:"owners"`
+	InternalDomain    string   `json:"internal_domain"`
+	CursorParams      []string `json:"cursor_params"`
+	NodePrefix        string   `json:"node_prefix"`
+	RecordPrefix      string   `json:"record_prefix"`
+	SchemaStyle       string   `json:"schema_style,omitempty"`
+	Breadcrumbs       bool     `json:"breadcrumbs,omitempty"`
+	ReplayDelayMS     int      `json:"replay_delay_ms,omitempty"`
+	StatefulCausality bool     `json:"stateful_causality,omitempty"`
 }
 
 type labyrinthVocab struct {
@@ -214,4 +215,9 @@ func (c *LuresConfig) EffectiveReplayDelayMS() int {
 		return maxReplayDelayMS
 	}
 	return c.Labyrinth.ReplayDelayMS
+}
+
+// EffectiveStatefulCausality returns whether bounded per-session replay causality is enabled (default false).
+func (c *LuresConfig) EffectiveStatefulCausality() bool {
+	return c != nil && c.Labyrinth != nil && c.Labyrinth.StatefulCausality
 }

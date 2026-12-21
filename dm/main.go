@@ -122,12 +122,7 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		applyResponseHeaders(w, cl.evasion.respHeaders)
-		w.Header().Set("Content-Type", "application/json")
-		if s.lab != nil {
-			w.Write(s.lab.respond(p, r.URL.Path, id, r.URL.Query(), now))
-			return
-		}
-		io.WriteString(w, `{"status":"ok","items":[]}`+"\n")
+		s.lab.serveReplay(w, r, p, id, now)
 		return
 	}
 	if isConfigLure {

@@ -48,7 +48,8 @@
     "record_prefix": "ent",
     "schema_style": "auto",
     "breadcrumbs": true,
-    "replay_delay_ms": 400
+    "replay_delay_ms": 400,
+    "stateful_causality": true
   },
   "lures": [
     {

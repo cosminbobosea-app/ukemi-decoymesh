@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -65,6 +67,7 @@ type labyrinth struct {
 	vocab     labyrinthVocab
 	schemaKey []byte
 	metrics   *metrics
+	causal    *causalStore
 }
 
 func newLabyrinth(keys keyring) *labyrinth {
@@ -77,12 +80,17 @@ func newLabyrinthWithDepth(keys keyring, depthCap uint8) *labyrinth {
 
 func newLabyrinthWithConfig(keys keyring, depthCap uint8, cfg *LabyrinthConfig) *labyrinth {
 	cap := clampDepthCap(depthCap)
+	var cs *causalStore
+	if cfg != nil && cfg.StatefulCausality {
+		cs = newCausalStore()
+	}
 	return &labyrinth{
 		codec:     newCursorCodecWithDepth(keys, cap),
 		budget:    &trafficBudget{limit: maxLabyrinthBytesPerMin},
 		depthCap:  cap,
 		vocab:     resolveLabyrinthVocab(cfg),
 		schemaKey: keys.mac("schema", nil),
+		causal:    cs,
 	}
 }
 
@@ -202,4 +210,40 @@ func (l *labyrinth) respond(prefix, path, canaryID string, q url.Values, now tim
 	}
 	l.metrics.incLabyrinthPage(len(out))
 	return out
+}
+
+func (l *labyrinth) serveReplay(w http.ResponseWriter, r *http.Request, prefix, canaryID string, now time.Time) {
+	if l == nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(devnullBody)
+		return
+	}
+	if l.causal != nil {
+		l.serveCausalReplay(w, r, prefix, canaryID, now)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(l.respond(prefix, r.URL.Path, canaryID, r.URL.Query(), now))
+}
+
+func sanitizeCausalID(raw string) string {
+	var b strings.Builder
+	for i := 0; i < len(raw) && b.Len() < maxCausalKeyLen; i++ {
+		if c := raw[i]; isAlphaNum(c) || c == '-' || c == '_' || c == '.' {
+			b.WriteByte(c)
+		}
+	}
+	return strings.Trim(b.String(), ".")
+}
+
+func pathRecordID(path string) string {
+	i := strings.LastIndex(path, "/records/")
+	if i < 0 {
+		return ""
+	}
+	seg := path[i+len("/records/"):]
+	if j := strings.IndexByte(seg, '/'); j >= 0 {
+		seg = seg[:j]
+	}
+	return sanitizeCausalID(seg)
 }
