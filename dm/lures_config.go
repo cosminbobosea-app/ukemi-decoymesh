@@ -8,7 +8,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"unicode"
 )
 
 const (
@@ -119,7 +118,7 @@ func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]str
 	if l.Method != "GET" && l.Method != "HEAD" && l.Method != "POST" {
 		return fmt.Errorf("lure %q: invalid method %q", l.ID, l.Method)
 	}
-	if !strings.HasPrefix(l.Path, "/") || strings.Contains(l.Path, "..") || strings.Contains(l.Path, "?") || hasUnsafeNginxChar(l.Path) {
+	if l.Path == "/" || !strings.HasPrefix(l.Path, "/") || strings.Contains(l.Path, "..") || strings.Contains(l.Path, "//") || strings.Contains(l.Path, "?") || hasUnsafeNginxChar(l.Path) {
 		return fmt.Errorf("lure %q: invalid path %q", l.ID, l.Path)
 	}
 	key := l.Method + " " + l.Path
@@ -130,6 +129,9 @@ func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]str
 
 	if l.Status < 200 || l.Status > 599 {
 		return fmt.Errorf("lure %q: status %d out of range 200..599", l.ID, l.Status)
+	}
+	if l.Status == 429 || (l.Status >= 502 && l.Status <= 504) {
+		return fmt.Errorf("lure %q: status %d conflicts with proxy error_page", l.ID, l.Status)
 	}
 	if len(l.BodyLines) == 0 {
 		return fmt.Errorf("lure %q: body_lines must not be empty", l.ID)
@@ -154,7 +156,7 @@ func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]str
 
 func hasUnsafeNginxChar(p string) bool {
 	for _, r := range p {
-		if unicode.IsSpace(r) || strings.ContainsRune(";{}\"'\\$", r) {
+		if r < 0x21 || r > 0x7e || strings.ContainsRune(";{}\"'\\$#", r) {
 			return true
 		}
 	}

@@ -159,29 +159,30 @@ server {
 
 func nginxLocationBody(shadow bool) string {
 	if shadow {
-		return "        access_log /var/log/nginx/decoy_shadow.log combined;\n        proxy_pass http://${APP_ADDR};\n        proxy_set_header Host $host;\n    }\n"
+		return "        access_log /var/log/nginx/decoy_shadow.log combined;\n        proxy_pass http://app;\n        proxy_set_header Host $host;\n    }\n"
 	}
 	return "        limit_req zone=decoy burst=20 nodelay;\n        limit_req_status 429;\n        client_max_body_size 4k;\n" +
 		"        proxy_intercept_errors on;\n        error_page 429 = @devnull;   # excess decoy traffic: static Nginx response\n" +
-		"        error_page 502 503 504 = @app;   # sidecar down: fall back to app\n        proxy_pass http://${DECOY_ADDR};\n" +
+		"        error_page 502 503 504 = @app;   # sidecar down: fall back to app\n        proxy_pass http://decoy;\n" +
 		"        proxy_set_header Host $host;\n        proxy_set_header Cookie \"\";\n        proxy_set_header X-Real-IP $remote_addr;\n" +
 		"        proxy_set_header X-Edge-Key \"${EDGE_KEY}\";\n        proxy_connect_timeout 1s;\n        proxy_read_timeout 5s;\n    }\n"
 }
 
 // RenderNginxConf renders Nginx config; nil cfg preserves v1.0-v1.3 output verbatim.
-func RenderNginxConf(prefix string, cfg *LuresConfig, shadow bool) string {
+func RenderNginxConf(prefix string, cfg *LuresConfig, shadow bool) (string, error) {
 	if cfg == nil {
-		return nginxConf(prefix, shadow)
+		return nginxConf(prefix, shadow), nil
+	}
+	if err := cfg.Validate(); err != nil {
+		return "", err
 	}
 	var b strings.Builder
-	b.WriteString("limit_req_zone $binary_remote_addr zone=decoy:10m rate=5r/s;\nupstream app   { server ${APP_ADDR}; }\n")
+	hdr := "upstream app   { server ${APP_ADDR}; }\nserver {\n    listen ${LISTEN_PORT};\n    location / { proxy_pass http://app; proxy_set_header Host $host; }\n    location @app { proxy_pass http://app; proxy_set_header Host $host; }\n"
 	if !shadow {
-		b.WriteString("upstream decoy { server ${DECOY_ADDR}; }\n")
+		hdr = "limit_req_zone $binary_remote_addr zone=decoy:10m rate=5r/s;\nupstream decoy { server ${DECOY_ADDR}; }\n" + hdr +
+			"    location @devnull { default_type application/json; return 429 '{\"status\":\"rate_limited\",\"items\":[]}'; }\n"
 	}
-	b.WriteString("server {\n    listen ${LISTEN_PORT};\n    location / { proxy_pass http://app; proxy_set_header Host $host; }\n    location @app { proxy_pass http://app; proxy_set_header Host $host; }\n")
-	if !shadow {
-		b.WriteString("    location @devnull { default_type application/json; return 429 '{\"status\":\"rate_limited\",\"items\":[]}'; }\n")
-	}
+	b.WriteString(hdr)
 	body := nginxLocationBody(shadow)
 	for _, p := range cfg.UniquePaths() {
 		if !strings.HasPrefix(p, prefix+"/") {
@@ -189,7 +190,7 @@ func RenderNginxConf(prefix string, cfg *LuresConfig, shadow bool) string {
 		}
 	}
 	fmt.Fprintf(&b, "    location ^~ %s/ {\n%s}\n", prefix, body)
-	return b.String()
+	return b.String(), nil
 }
 
 func main() {
@@ -202,15 +203,19 @@ func main() {
 	}
 	keys := keyring{[]byte(secret)}
 	var cfg *LuresConfig
-	if cfgPath := os.Getenv("LURES_CONFIG"); cfgPath != "" {
-		var err error
-		cfg, err = LoadLuresConfig(cfgPath)
-		if err != nil {
+	if p := os.Getenv("LURES_CONFIG"); p != "" {
+		if c, err := LoadLuresConfig(p); err != nil {
 			log.Fatalf("LURES_CONFIG: %v", err)
+		} else {
+			cfg = c
 		}
 	}
 	if *gen {
-		fmt.Print(RenderNginxConf(keys.prefix(), cfg, *shadow))
+		if out, err := RenderNginxConf(keys.prefix(), cfg, *shadow); err != nil {
+			log.Fatalf("LURES_CONFIG: %v", err)
+		} else {
+			fmt.Print(out)
+		}
 		return
 	}
 	edge := os.Getenv("EDGE_KEY")

@@ -42,7 +42,11 @@ func TestNginxConfShadowUnchanged(t *testing.T) {
 func TestRenderNginxConfBackwardCompatible(t *testing.T) {
 	prefix := "/mesh-deadbeef"
 	for _, shadow := range []bool{false, true} {
-		if got, want := RenderNginxConf(prefix, nil, shadow), nginxConf(prefix, shadow); got != want {
+		got, err := RenderNginxConf(prefix, nil, shadow)
+		if err != nil {
+			t.Fatalf("nil cfg (shadow=%v) unexpected error: %v", shadow, err)
+		}
+		if want := nginxConf(prefix, shadow); got != want {
 			t.Fatalf("nil cfg (shadow=%v) changed default output", shadow)
 		}
 	}
@@ -54,16 +58,19 @@ func TestRenderNginxConfCustomDedupSortAndModes(t *testing.T) {
 		Version: 1,
 		Lures: []LureDef{
 			{ID: "wp", Path: "/wp-login.php", Method: "GET", Status: 200, BodyLines: []string{"x"}},
+			{ID: "env", Path: "/.env", Method: "GET", Status: 200, BodyLines: []string{"x"}},
+			{ID: "git", Path: "/.git/config", Method: "GET", Status: 200, BodyLines: []string{"x"}},
 			{ID: "aws-get", Path: "/.aws/credentials", Method: "GET", Status: 200, BodyLines: []string{"x"}},
 			{ID: "aws-head", Path: "/.aws/credentials", Method: "HEAD", Status: 200, BodyLines: []string{"x"}},
+			{ID: "exact-prefix", Path: prefix, Method: "GET", Status: 200, BodyLines: []string{"x"}},
 			{ID: "inside-prefix", Path: prefix + "/custom", Method: "GET", Status: 200, BodyLines: []string{"x"}},
 		},
 	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("unexpected validation error: %v", err)
-	}
 
-	enforce := RenderNginxConf(prefix, cfg, false)
+	enforce, err := RenderNginxConf(prefix, cfg, false)
+	if err != nil {
+		t.Fatalf("enforce render failed: %v", err)
+	}
 	if strings.Count(enforce, "location = /.aws/credentials {") != 1 {
 		t.Fatalf("expected exactly one deduplicated location for /.aws/credentials\n%s", enforce)
 	}
@@ -73,17 +80,35 @@ func TestRenderNginxConfCustomDedupSortAndModes(t *testing.T) {
 	if strings.Contains(enforce, "location = "+prefix+"/custom") {
 		t.Fatalf("paths under built-in prefix must not emit duplicate exact blocks\n%s", enforce)
 	}
-	iAWS := strings.Index(enforce, "location = /.aws/credentials {")
-	iWP := strings.Index(enforce, "location = /wp-login.php {")
-	if iAWS < 0 || iWP < 0 || iAWS > iWP {
-		t.Fatalf("expected deterministic alphabetical order (/.aws/credentials before /wp-login.php)\n%s", enforce)
+	order := []string{
+		"location = /.aws/credentials {",
+		"location = /.env {",
+		"location = /.git/config {",
+		"location = " + prefix + " {",
+		"location = /wp-login.php {",
+	}
+	prev := -1
+	for _, blk := range order {
+		idx := strings.Index(enforce, blk)
+		if idx <= prev {
+			t.Fatalf("expected alphabetical order at %q\n%s", blk, enforce)
+		}
+		prev = idx
 	}
 	for _, want := range []string{
+		"upstream app   { server ${APP_ADDR}; }",
+		"upstream decoy { server ${DECOY_ADDR}; }",
+		"limit_req_zone $binary_remote_addr zone=decoy:10m rate=5r/s;",
+		"limit_req zone=decoy burst=20 nodelay;",
+		"limit_req_status 429;",
+		"client_max_body_size 4k;",
 		"proxy_intercept_errors on;",
 		"error_page 429 = @devnull;",
 		"error_page 502 503 504 = @app;",
+		`proxy_set_header Cookie "";`,
+		"proxy_set_header X-Real-IP $remote_addr;",
 		`proxy_set_header X-Edge-Key "${EDGE_KEY}";`,
-		"proxy_pass http://${DECOY_ADDR};",
+		"proxy_pass http://decoy;",
 		"location ^~ /mesh-deadbeef/ {",
 	} {
 		if !strings.Contains(enforce, want) {
@@ -91,35 +116,41 @@ func TestRenderNginxConfCustomDedupSortAndModes(t *testing.T) {
 		}
 	}
 
-	shadow := RenderNginxConf(prefix, cfg, true)
+	shadow, err := RenderNginxConf(prefix, cfg, true)
+	if err != nil {
+		t.Fatalf("shadow render failed: %v", err)
+	}
 	for _, want := range []string{
+		"upstream app   { server ${APP_ADDR}; }",
 		"location = /.aws/credentials {",
+		"location = /.env {",
+		"location = /.git/config {",
 		"location = /wp-login.php {",
+		"location ^~ /mesh-deadbeef/ {",
 		"access_log /var/log/nginx/decoy_shadow.log combined;",
-		"proxy_pass http://${APP_ADDR};",
+		"proxy_pass http://app;",
 	} {
 		if !strings.Contains(shadow, want) {
 			t.Fatalf("shadow custom config missing %q\n%s", want, shadow)
 		}
 	}
-	if strings.Contains(shadow, "DECOY_ADDR") || strings.Contains(shadow, "http://decoy") || strings.Contains(shadow, "@devnull") {
-		t.Fatalf("shadow custom config must never proxy to DECOY_ADDR or enable @devnull\n%s", shadow)
+	for _, forbid := range []string{
+		"DECOY_ADDR", "http://decoy", "@devnull",
+		"limit_req_zone", "limit_req zone=decoy", "X-Edge-Key", "proxy_intercept_errors",
+	} {
+		if strings.Contains(shadow, forbid) {
+			t.Fatalf("shadow custom config must not contain %q\n%s", forbid, shadow)
+		}
 	}
 }
 
-func TestLuresConfigRejectsNginxInjectionPaths(t *testing.T) {
+func TestLuresConfigRejectsUnsafePathsStatusesAndUnvalidatedRender(t *testing.T) {
 	badPaths := []string{
-		"/a;return 200;",
-		"/a{b}",
-		"/a}b",
-		"/a$var",
-		`/a"b`,
-		"/a'b",
-		`/a\b`,
-		"/a b",
-		"/a\tb",
-		"/a\nb",
-		"/a\rb",
+		"/", "//env", "/a//b",
+		"/a;return 200;", "/a{b}", "/a}b", "/a$var",
+		`/a"b`, "/a'b", `/a\b`, "/a#b",
+		"/a b", "/a\tb", "/a\nb", "/a\rb",
+		"/a\x00b", "/a\x1bb", "/a\x7fb", "/a\u200bb",
 	}
 	for _, p := range badPaths {
 		cfg := &LuresConfig{
@@ -127,7 +158,19 @@ func TestLuresConfigRejectsNginxInjectionPaths(t *testing.T) {
 			Lures:   []LureDef{{ID: "bad", Path: p, Method: "GET", Status: 200, BodyLines: []string{"x"}}},
 		}
 		if err := cfg.Validate(); err == nil {
-			t.Errorf("expected Validate() to reject unsafe Nginx path %q", p)
+			t.Errorf("expected Validate() to reject unsafe path %q", p)
+		}
+		if _, err := RenderNginxConf("/mesh-deadbeef", cfg, false); err == nil {
+			t.Errorf("expected RenderNginxConf() to reject unvalidated unsafe path %q", p)
+		}
+	}
+	for _, st := range []int{429, 502, 503, 504} {
+		cfg := &LuresConfig{
+			Version: 1,
+			Lures:   []LureDef{{ID: "bad-st", Path: "/probe", Method: "GET", Status: st, BodyLines: []string{"x"}}},
+		}
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("expected Validate() to reject proxy-reserved status %d", st)
 		}
 	}
 }
