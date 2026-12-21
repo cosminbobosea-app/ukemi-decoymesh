@@ -59,14 +59,21 @@ func (b *trafficBudget) consume(n int, now time.Time) bool {
 }
 
 type labyrinth struct {
-	codec  *cursorCodec
-	budget *trafficBudget
+	codec    *cursorCodec
+	budget   *trafficBudget
+	depthCap uint8
 }
 
 func newLabyrinth(keys keyring) *labyrinth {
+	return newLabyrinthWithDepth(keys, maxLabyrinthDepth)
+}
+
+func newLabyrinthWithDepth(keys keyring, depthCap uint8) *labyrinth {
+	cap := clampDepthCap(depthCap)
 	return &labyrinth{
-		codec:  newCursorCodec(keys),
-		budget: &trafficBudget{limit: maxLabyrinthBytesPerMin},
+		codec:    newCursorCodecWithDepth(keys, cap),
+		budget:   &trafficBudget{limit: maxLabyrinthBytesPerMin},
+		depthCap: cap,
 	}
 }
 
@@ -149,9 +156,10 @@ func buildItems(seed [32]byte, depth uint8, target int) []synthItem {
 
 func (l *labyrinth) respond(prefix, path, canaryID string, q url.Values, now time.Time) []byte {
 	var depth uint8
+	cap := clampDepthCap(l.depthCap)
 	if raw, has := extractCursor(q); has {
 		d, ok := l.codec.open(raw, canaryID, now)
-		if !ok || d >= maxLabyrinthDepth {
+		if !ok || d >= cap {
 			return devnullBody
 		}
 		depth = d

@@ -109,6 +109,13 @@ func TestLuresConfigValidationErrors(t *testing.T) {
 		{"path_missing_slash", func(c *LuresConfig) { c.Lures[0].Path = "env" }},
 		{"path_traversal", func(c *LuresConfig) { c.Lures[0].Path = "/a/../b" }},
 		{"path_query_string", func(c *LuresConfig) { c.Lures[0].Path = "/.env?x=1" }},
+		{"path_healthz_reserved", func(c *LuresConfig) { c.Lures[0].Path = "/healthz" }},
+		{"ttl_negative", func(c *LuresConfig) { c.Defaults.CanaryTTLHours = -1 }},
+		{"ttl_too_small_1", func(c *LuresConfig) { c.Defaults.CanaryTTLHours = 1 }},
+		{"ttl_too_small_23", func(c *LuresConfig) { c.Defaults.CanaryTTLHours = 23 }},
+		{"ttl_too_large", func(c *LuresConfig) { c.Defaults.CanaryTTLHours = 2161 }},
+		{"depth_negative", func(c *LuresConfig) { c.Defaults.LabyrinthDepthCap = -1 }},
+		{"depth_too_large", func(c *LuresConfig) { c.Defaults.LabyrinthDepthCap = 21 }},
 		{"method_delete", func(c *LuresConfig) { c.Lures[0].Method = "DELETE" }},
 		{"method_lowercase", func(c *LuresConfig) { c.Lures[0].Method = "get" }},
 		{"status_199", func(c *LuresConfig) { c.Lures[0].Status = 199 }},
@@ -210,5 +217,29 @@ func TestServeHTTPCustomLuresAndHead(t *testing.T) {
 	srv.ServeHTTP(wHead, rHead)
 	if wHead.Code != 200 || wHead.Header().Get("Content-Type") != "application/json" || wHead.Body.Len() != 0 {
 		t.Fatalf("unexpected HEAD response: code=%d ct=%q bodyLen=%d", wHead.Code, wHead.Header().Get("Content-Type"), wHead.Body.Len())
+	}
+}
+
+func TestLureDefaultsHelpersAndBounds(t *testing.T) {
+	var nilCfg *LuresConfig
+	if nilCfg.CanaryMaxAgeDays() != 30 || nilCfg.EffectiveDepthCap() != 20 {
+		t.Fatalf("nil config defaults mismatch: days=%d depth=%d", nilCfg.CanaryMaxAgeDays(), nilCfg.EffectiveDepthCap())
+	}
+	cases := []struct {
+		ttl, wantDays, cap int
+		wantCap            uint8
+	}{{0, 30, 0, 20}, {24, 1, 1, 1}, {25, 2, 3, 3}, {720, 30, 20, 20}, {2160, 90, 10, 10}}
+	for _, tc := range cases {
+		cfg := &LuresConfig{
+			Version:  1,
+			Defaults: LureDefaults{CanaryTTLHours: tc.ttl, LabyrinthDepthCap: tc.cap},
+			Lures:    []LureDef{{ID: "a", Path: "/probe", Method: "GET", Status: 200, BodyLines: []string{"ok"}}},
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("ttl=%d cap=%d expected valid, got: %v", tc.ttl, tc.cap, err)
+		}
+		if cfg.CanaryMaxAgeDays() != tc.wantDays || cfg.EffectiveDepthCap() != tc.wantCap {
+			t.Fatalf("ttl=%d cap=%d got days=%d depth=%d", tc.ttl, tc.cap, cfg.CanaryMaxAgeDays(), cfg.EffectiveDepthCap())
+		}
 	}
 }

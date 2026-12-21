@@ -53,10 +53,8 @@ func LoadLuresConfig(path string) (*LuresConfig, error) {
 		return nil, fmt.Errorf("open lures config: %w", err)
 	}
 	defer f.Close()
-
 	dec := json.NewDecoder(f)
 	dec.DisallowUnknownFields()
-
 	var cfg LuresConfig
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("decode lures config: %w", err)
@@ -79,14 +77,18 @@ func (c *LuresConfig) Validate() error {
 	if c.Version != 1 {
 		return fmt.Errorf("unsupported lures config version: %d", c.Version)
 	}
+	if h := c.Defaults.CanaryTTLHours; h < 0 || (h > 0 && h < 24) || h > 2160 {
+		return fmt.Errorf("defaults.canary_ttl_hours %d out of range (0 or 24..2160)", h)
+	}
+	if d := c.Defaults.LabyrinthDepthCap; d < 0 || d > maxLabyrinthDepth {
+		return fmt.Errorf("defaults.labyrinth_depth_cap %d out of range (0..%d)", d, maxLabyrinthDepth)
+	}
 	if len(c.Lures) == 0 {
 		return errors.New("lures config must define at least one lure")
 	}
-	seenID := make(map[string]struct{}, len(c.Lures))
-	seenRoute := make(map[string]struct{}, len(c.Lures))
+	seenID, seenRoute := make(map[string]struct{}, len(c.Lures)), make(map[string]struct{}, len(c.Lures))
 	var hasEnv, hasGit bool
 	customCount := 0
-
 	for i := range c.Lures {
 		l := &c.Lures[i]
 		if err := validateLure(l, c.Defaults.ContentType, seenID, seenRoute); err != nil {
@@ -96,11 +98,8 @@ func (c *LuresConfig) Validate() error {
 			hasEnv = true
 		} else if l.Path == "/.git/config" && !hasGit {
 			hasGit = true
-		} else {
-			customCount++
-			if customCount > maxCustomLures {
-				return fmt.Errorf("too many custom lures: maximum %d supported", maxCustomLures)
-			}
+		} else if customCount++; customCount > maxCustomLures {
+			return fmt.Errorf("too many custom lures: maximum %d supported", maxCustomLures)
 		}
 	}
 	return nil
@@ -114,11 +113,10 @@ func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]str
 		return fmt.Errorf("duplicate lure id: %q", l.ID)
 	}
 	seenID[l.ID] = struct{}{}
-
 	if l.Method != "GET" && l.Method != "HEAD" && l.Method != "POST" {
 		return fmt.Errorf("lure %q: invalid method %q", l.ID, l.Method)
 	}
-	if l.Path == "/" || !strings.HasPrefix(l.Path, "/") || strings.Contains(l.Path, "..") || strings.Contains(l.Path, "//") || strings.Contains(l.Path, "?") || hasUnsafeNginxChar(l.Path) {
+	if l.Path == "/" || l.Path == "/healthz" || !strings.HasPrefix(l.Path, "/") || strings.Contains(l.Path, "..") || strings.Contains(l.Path, "//") || strings.Contains(l.Path, "?") || hasUnsafeNginxChar(l.Path) {
 		return fmt.Errorf("lure %q: invalid path %q", l.ID, l.Path)
 	}
 	key := l.Method + " " + l.Path
@@ -126,7 +124,6 @@ func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]str
 		return fmt.Errorf("duplicate lure route: %q", key)
 	}
 	seenRoute[key] = struct{}{}
-
 	if l.Status < 200 || l.Status > 599 {
 		return fmt.Errorf("lure %q: status %d out of range 200..599", l.ID, l.Status)
 	}
@@ -180,6 +177,22 @@ func (c *LuresConfig) UniquePaths() []string {
 	return paths
 }
 
+// CanaryMaxAgeDays returns effective canary validity in days (ceil(hours/24), default 30).
+func (c *LuresConfig) CanaryMaxAgeDays() int {
+	if c == nil || c.Defaults.CanaryTTLHours <= 0 {
+		return maxAgeDays
+	}
+	return (c.Defaults.CanaryTTLHours + 23) / 24
+}
+
+// EffectiveDepthCap returns the configured labyrinth depth cap (default 20).
+func (c *LuresConfig) EffectiveDepthCap() uint8 {
+	if c == nil || c.Defaults.LabyrinthDepthCap <= 0 || c.Defaults.LabyrinthDepthCap > maxLabyrinthDepth {
+		return maxLabyrinthDepth
+	}
+	return uint8(c.Defaults.LabyrinthDepthCap)
+}
+
 // RenderBody joins BodyLines with "\n" and injects token when enabled.
 func (l LureDef) RenderBody(token string) string {
 	body := strings.Join(l.BodyLines, "\n")
@@ -195,20 +208,8 @@ func DefaultLuresConfig() *LuresConfig {
 		Version:  1,
 		Defaults: LureDefaults{ContentType: "text/plain", CanaryTTLHours: 720, LabyrinthDepthCap: 20},
 		Lures: []LureDef{
-			{
-				ID: "env", Path: "/.env", Method: "GET", Status: 200, ContentType: "text/plain",
-				Canary:    CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"},
-				BodyLines: []string{"INTERNAL_API={{PREFIX}}/v1", "SERVICE_TOKEN={{CANARY_TOKEN}}"},
-			},
-			{
-				ID: "git-config", Path: "/.git/config", Method: "GET", Status: 200, ContentType: "text/plain",
-				Canary: CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"},
-				BodyLines: []string{
-					"[core]", "\tbare = false", "[http]",
-					"\textraHeader = Authorization: Bearer {{CANARY_TOKEN}}",
-					"[remote \"origin\"]", "\turl = https://{{HOST}}{{PREFIX}}/repo.git",
-				},
-			},
+			{ID: "env", Path: "/.env", Method: "GET", Status: 200, ContentType: "text/plain", Canary: CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"}, BodyLines: []string{"INTERNAL_API={{PREFIX}}/v1", "SERVICE_TOKEN={{CANARY_TOKEN}}"}},
+			{ID: "git-config", Path: "/.git/config", Method: "GET", Status: 200, ContentType: "text/plain", Canary: CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"}, BodyLines: []string{"[core]", "\tbare = false", "[http]", "\textraHeader = Authorization: Bearer {{CANARY_TOKEN}}", "[remote \"origin\"]", "\turl = https://{{HOST}}{{PREFIX}}/repo.git"}},
 		},
 	}
 }

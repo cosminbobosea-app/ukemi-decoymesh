@@ -40,7 +40,7 @@ func TestCursorSealOpenAndTamper(t *testing.T) {
 		t.Fatal("cursor accepted for wrong canary_id")
 	}
 	// Different secret must fail.
-	other := newCursorCodec(keyring{[]byte("other-secret-other-secret-other-secret")})
+	other := newCursorCodec(keyring{secret: []byte("other-secret-other-secret-other-secret")})
 	if _, ok := other.open(tok, cid, now); ok {
 		t.Fatal("cursor accepted with different secret")
 	}
@@ -161,5 +161,70 @@ func TestNonReplayNeverEntersLabyrinth(t *testing.T) {
 		if w.Body.Len() >= minLabyrinthBytes {
 			t.Fatalf("non-replay %s (auth=%q) unexpectedly entered labyrinth (%d bytes)", tc.path, tc.auth, w.Body.Len())
 		}
+	}
+}
+
+func TestLabyrinthRotationCursorFallback(t *testing.T) {
+	now := time.Now().UTC()
+	oldKeys := keyring{secret: []byte("old-secret-0123456789abcdef01234567")}
+	newOnly := keyring{secret: []byte("new-secret-fedcba9876543210fedcba98")}
+	rotKeys := keyring{secret: newOnly.secret, prevSecret: oldKeys.secret}
+	cid := "0123456789abcd"
+
+	oldCursor, ok := newCursorCodec(oldKeys).seal(cid, 2, now)
+	if !ok {
+		t.Fatal("failed to seal cursor with old secret")
+	}
+	rotLab := newLabyrinth(rotKeys)
+	body := rotLab.respond(rotKeys.prefix(), oldKeys.prefix()+"/v1/items", cid, url.Values{"cursor": {oldCursor}}, now)
+	if len(body) < minLabyrinthBytes || len(body) > maxLabyrinthBytes {
+		t.Fatalf("expected valid labyrinth page from rotated cursor, got %d bytes", len(body))
+	}
+	var page synthPage
+	if err := json.Unmarshal(body, &page); err != nil || page.Depth != 2 || len(page.Links) < 2 {
+		t.Fatalf("unexpected rotated page: err=%v depth=%d links=%d", err, page.Depth, len(page.Links))
+	}
+	u, err := url.Parse(page.Links[0])
+	if err != nil || !strings.HasPrefix(u.Path, rotKeys.prefix()+"/") {
+		t.Fatalf("expected active prefix link, got %q", page.Links[0])
+	}
+	nextTok, has := extractCursor(u.Query())
+	if !has {
+		t.Fatal("expected cursor param in rotated link")
+	}
+	// Next link must be sealed with the NEW secret only.
+	if d, ok := newCursorCodec(newOnly).open(nextTok, cid, now); !ok || d != 3 {
+		t.Fatalf("expected next cursor sealed with current secret at depth 3, got d=%d ok=%v", d, ok)
+	}
+}
+
+func TestLabyrinthDepthCapEnforced(t *testing.T) {
+	now := time.Now().UTC()
+	lab := newLabyrinthWithDepth(k, 3)
+	prefix := k.prefix()
+	cid := "aabbccddeeff11"
+	path := prefix + "/v1/users"
+	query := url.Values{}
+
+	for step := 0; step < 3; step++ {
+		body := lab.respond(prefix, path, cid, query, now)
+		if len(body) < minLabyrinthBytes || len(body) > maxLabyrinthBytes {
+			t.Fatalf("step %d expected labyrinth body, got %d bytes", step, len(body))
+		}
+		var page synthPage
+		if err := json.Unmarshal(body, &page); err != nil || len(page.Links) < 2 {
+			t.Fatalf("step %d invalid page: %v", step, err)
+		}
+		u, err := url.Parse(page.Links[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, query = u.Path, u.Query()
+	}
+	if end := lab.respond(prefix, path, cid, query, now); !bytes.Equal(end, devnullBody) {
+		t.Fatalf("expected devnull at depthCap=3, got %d bytes", len(end))
+	}
+	if _, ok := lab.codec.seal(cid, 4, now); ok {
+		t.Fatal("codec must refuse sealing depth above depthCap=3")
 	}
 }

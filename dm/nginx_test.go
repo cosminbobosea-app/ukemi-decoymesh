@@ -174,3 +174,61 @@ func TestLuresConfigRejectsUnsafePathsStatusesAndUnvalidatedRender(t *testing.T)
 		}
 	}
 }
+
+func TestRenderNginxConfRotationDualPrefixes(t *testing.T) {
+	newP, oldP := "/mesh-new11111", "/mesh-old22222"
+	cfg := &LuresConfig{
+		Version: 1,
+		Lures: []LureDef{
+			{ID: "env", Path: "/.env", Method: "GET", Status: 200, BodyLines: []string{"x"}},
+			{ID: "under-new", Path: newP + "/sub", Method: "GET", Status: 200, BodyLines: []string{"x"}},
+			{ID: "under-old", Path: oldP + "/sub", Method: "GET", Status: 200, BodyLines: []string{"x"}},
+		},
+	}
+
+	for _, shadow := range []bool{false, true} {
+		// Single prefix remains byte-for-byte identical to v1.4.0 for both nil and custom cfg.
+		gotNil, err := renderNginxConfWithPrefixes([]string{newP}, nil, shadow)
+		if err != nil || gotNil != nginxConf(newP, shadow) {
+			t.Fatalf("1-prefix nil cfg (shadow=%v) changed output: err=%v", shadow, err)
+		}
+		wantCfg, err := RenderNginxConf(newP, cfg, shadow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gotCfg, err := renderNginxConfWithPrefixes([]string{newP}, cfg, shadow)
+		if err != nil || gotCfg != wantCfg {
+			t.Fatalf("1-prefix custom cfg (shadow=%v) changed output: err=%v", shadow, err)
+		}
+
+		// Two prefixes with cfg == nil route both prefixes in the regex location.
+		rotNil, err := renderNginxConfWithPrefixes([]string{newP, oldP}, nil, shadow)
+		if err != nil {
+			t.Fatalf("2-prefix nil cfg (shadow=%v) failed: %v", shadow, err)
+		}
+		wantRegex := "location ~ ^(/\\.env$|/\\.git/config$|" + newP + "/|" + oldP + "/) {"
+		if !strings.Contains(rotNil, wantRegex) {
+			t.Fatalf("2-prefix nil cfg (shadow=%v) missing %q\n%s", shadow, wantRegex, rotNil)
+		}
+
+		// Two prefixes with cfg != nil emit both ^~ blocks and skip exact duplicates under either prefix.
+		rotCfg, err := renderNginxConfWithPrefixes([]string{newP, oldP}, cfg, shadow)
+		if err != nil {
+			t.Fatalf("2-prefix custom cfg (shadow=%v) failed: %v", shadow, err)
+		}
+		for _, want := range []string{
+			"location = /.env {",
+			"location ^~ " + newP + "/ {",
+			"location ^~ " + oldP + "/ {",
+		} {
+			if !strings.Contains(rotCfg, want) {
+				t.Fatalf("2-prefix custom cfg (shadow=%v) missing %q\n%s", shadow, want, rotCfg)
+			}
+		}
+		for _, dup := range []string{"location = " + newP + "/sub", "location = " + oldP + "/sub"} {
+			if strings.Contains(rotCfg, dup) {
+				t.Fatalf("2-prefix custom cfg (shadow=%v) emitted duplicate exact block %q\n%s", shadow, dup, rotCfg)
+			}
+		}
+	}
+}

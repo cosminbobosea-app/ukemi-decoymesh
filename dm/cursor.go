@@ -22,12 +22,14 @@ const (
 var cursorAAD = []byte("mesh-page-v1")
 
 type cursorCodec struct {
-	aead cipher.AEAD
+	aead     cipher.AEAD
+	prevAEAD cipher.AEAD
+	depthCap uint8
 }
 
-func newCursorCodec(keys keyring) *cursorCodec {
-	// Derive an isolated 256-bit AES key from DECOY_SECRET under its own domain.
-	block, err := aes.NewCipher(keys.mac("labyrinth", nil))
+func newLabyrinthAEAD(secret []byte) cipher.AEAD {
+	// Derive an isolated 256-bit AES key from the secret under its own domain.
+	block, err := aes.NewCipher(macWith(secret, "labyrinth", nil))
 	if err != nil {
 		panic(err)
 	}
@@ -35,11 +37,37 @@ func newCursorCodec(keys keyring) *cursorCodec {
 	if err != nil {
 		panic(err)
 	}
-	return &cursorCodec{aead: aead}
+	return aead
+}
+
+func clampDepthCap(depthCap uint8) uint8 {
+	if depthCap == 0 || depthCap > maxLabyrinthDepth {
+		return maxLabyrinthDepth
+	}
+	return depthCap
+}
+
+func newCursorCodec(keys keyring) *cursorCodec {
+	return newCursorCodecWithDepth(keys, maxLabyrinthDepth)
+}
+
+func newCursorCodecWithDepth(keys keyring, depthCap uint8) *cursorCodec {
+	c := &cursorCodec{
+		aead:     newLabyrinthAEAD(keys.secret),
+		depthCap: clampDepthCap(depthCap),
+	}
+	if len(keys.prevSecret) > 0 {
+		c.prevAEAD = newLabyrinthAEAD(keys.prevSecret)
+	}
+	return c
+}
+
+func (c *cursorCodec) effectiveDepthCap() uint8 {
+	return clampDepthCap(c.depthCap)
 }
 
 func (c *cursorCodec) seal(canaryID string, depth uint8, now time.Time) (string, bool) {
-	if depth > maxLabyrinthDepth {
+	if depth > c.effectiveDepthCap() {
 		return "", false
 	}
 	nonceID, err := hex.DecodeString(canaryID)
@@ -71,11 +99,14 @@ func (c *cursorCodec) open(raw, expectedCanaryID string, now time.Time) (uint8, 
 		return 0, false
 	}
 	pt, err := c.aead.Open(nil, blob[:ns], blob[ns:], cursorAAD)
+	if err != nil && c.prevAEAD != nil {
+		pt, err = c.prevAEAD.Open(nil, blob[:ns], blob[ns:], cursorAAD)
+	}
 	if err != nil || len(pt) != cursorPlainLen || pt[0] != cursorKeyVersion {
 		return 0, false
 	}
 	depth := pt[1]
-	if depth > maxLabyrinthDepth {
+	if depth > c.effectiveDepthCap() {
 		return 0, false
 	}
 	exp := int64(binary.BigEndian.Uint64(pt[2:10]))
