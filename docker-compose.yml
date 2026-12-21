@@ -105,9 +105,10 @@ services:
       - /bin/sh
       - -c
       - >
-        /usr/local/bin/dm -nginx |
+        /usr/local/bin/dm -nginx > /tmp/nginx.tpl &&
         envsubst '$${APP_ADDR} $${DECOY_ADDR} $${LISTEN_PORT} $${EDGE_KEY}'
-        > /etc/nginx/conf.d/default.conf &&
+        < /tmp/nginx.tpl > /etc/nginx/conf.d/default.conf &&
+        rm -f /tmp/nginx.tpl &&
         chmod 600 /etc/nginx/conf.d/default.conf &&
         nginx -t &&
         exec nginx -g 'daemon off;'

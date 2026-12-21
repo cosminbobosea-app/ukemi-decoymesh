@@ -53,6 +53,19 @@ Go benchmark summary (`-bench=BenchmarkLab -benchmem`):
 
 - Go `1.22+`
 - Nginx and `envsubst` (`gettext-base`) for reverse-proxy integration
+- Docker and Docker Compose (optional, for the 30-second local demo)
+
+### Quick Demo: 30-Second Docker Compose Stack
+
+Evaluate the full stack locally with `edge` bound only to `127.0.0.1:8088` and `app`, `decoymesh`, and `webhook-sink` isolated on an `internal: true` network (`internal_mesh`):
+
+```bash
+export DECOY_SECRET="$(openssl rand -hex 32)"
+export EDGE_KEY="$(openssl rand -hex 32)"
+docker compose --profile demo up --build -d
+```
+
+See [examples/docker/README.md](examples/docker/README.md) for copy-paste `curl` walkthroughs covering real traffic (`200`), decoy hits, `canary_replay` webhooks, labyrinth traversal, static `429 @devnull`, and fail-open outage fallback.
 
 ### 1. Build
 
@@ -107,7 +120,8 @@ export LURES_CONFIG="$(pwd)/lures.json"
 
 - **Schema (`lures.example.json`):** Each lure defines `id`, `path`, `method`, `status`, optional `content_type`, `body_lines` (joined with `\n`), and `canary` (`inject` + `placeholder`, e.g. `{{CANARY_TOKEN}}`).
 - **Strict decoding:** Uses Go stdlib `encoding/json` with `DisallowUnknownFields()` and rejects any trailing non-whitespace data after the root JSON object.
-- **Fail-fast validation:** Startup exits non-zero on invalid `version`, empty `lures`, duplicate `id` or `method + path`, path traversal (`..`), query strings (`?`), invalid methods/statuses, bodies exceeding `64 KiB` per lure, missing canary placeholders, or more than `252` custom lures (`maxCustomLures = 252`). Configured `HEAD` lures send headers and status without writing a body, and lures omitting `content_type` (with empty `defaults.content_type`) fall back to `text/plain; charset=utf-8`. Make sure custom paths are also routed through Nginx after shadow-mode verification.
+- **Fail-fast validation:** Startup exits non-zero on invalid `version`, empty `lures`, duplicate `id` or `method + path`, root path `/`, double slashes (`//`), path traversal (`..`), query strings (`?`), unsafe/non-ASCII Nginx path characters, invalid methods, status codes outside `200..599` or reserved for proxy error pages (`429`, `502`–`504`, which conflict with `proxy_intercept_errors on;`), bodies exceeding `64 KiB` per lure, missing canary placeholders, or more than `252` custom lures (`maxCustomLures = 252`). Configured `HEAD` lures send headers and status without writing a body, and lures omitting `content_type` (with empty `defaults.content_type`) fall back to `text/plain; charset=utf-8`.
+- **Automatic Nginx route generation:** When `LURES_CONFIG` is set, `./dm -nginx` and `./dm -nginx -shadow` automatically emit exact-match `location = <path>` blocks (deduplicated by path, sorted alphabetically, with strict printable-ASCII anti-injection path validation) routing through the `decoy` / `app` upstreams while keeping `/mesh-<8-hex>/` intact. When `LURES_CONFIG` is unset, exact v1.0–v1.3 output is preserved.
 
 ### 6. Run Tests, Benchmarks, and End-to-End Verification
 
@@ -124,9 +138,18 @@ rm -f dm
 ## Honest Limitations
 
 - **Not a WAF or anti-DDoS:** DecoyMesh provides high-signal tripwire detection and bounded diversion on decoy routes; it does not replace patching vulnerabilities or edge DDoS mitigation.
-- **Fingerprinting & evasion:** Open-source defaults can be recognized and skipped by informed attackers. Always set unique `DECOY_SECRET` and `EDGE_KEY` per installation (which randomizes the `/mesh-<8-hex>/` prefix). Customizable JSON lure templates (`lures.json` via `LURES_CONFIG` using Go stdlib `encoding/json`) are now supported; candidate routes (`/.aws/credentials`, `/actuator/env`, `/wp-login.php`, gated by shadow mode) are planned next.
+- **Fingerprinting & evasion:** Open-source defaults can be recognized and skipped by informed attackers. Always set unique `DECOY_SECRET` and `EDGE_KEY` per installation (which randomizes the `/mesh-<8-hex>/` prefix). Customizable JSON lure templates (`lures.json` via `LURES_CONFIG` using Go stdlib `encoding/json`) and custom decoy paths (e.g., `/.aws/credentials`, `/actuator/env`, `/wp-login.php`) are supported and wired automatically via `./dm -nginx -shadow` and `./dm -nginx`.
 - **Cautious agents:** As shown in the lab comparison, an agent with abandonment heuristics exits after 1–2 large pages; attacks that never touch decoy routes are unaffected.
-- **Strict v1.0 boundaries:** No runtime LLM, no Proof-of-Work, no prompt injection, no tarpit in early stages, and zero actions against attacker infrastructure.
+- **Strict boundaries:** No runtime LLM, no Proof-of-Work, no prompt injection, no tarpit in early stages, and zero actions against attacker infrastructure.
+
+## Roadmap & Good First Issues
+
+Contributions are welcome within the zero-dependency Go stdlib and defensive-only scope:
+
+- **Caddy and Traefik reverse-proxy configs** (`docs(examples)`, [#1](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/1)): exact path matching, static `429` handling, fail-open fallback on sidecar outage, and `X-Edge-Key` / `X-Real-IP` forwarding.
+- **Optional Prometheus `/metrics` endpoint** (`feat(metrics)`, [#2](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/2)): loopback-only `METRICS_ADDR`, disabled by default unless explicitly configured, Go standard library only (zero external dependencies).
+- **Fail2ban / CrowdSec parser** (`docs(integrations)`, [#3](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/3)): parse `canary_replay` events, explicitly noting the privacy caveat that `stdout` JSON logs emit daily-rotating `ip_hash` pseudonyms (not raw IPs), whereas raw client IPs appear only in webhook alert payloads.
+- **Slack, Discord, and Wazuh webhook payload templates** (`docs(webhooks)`, [#4](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/4)): lightweight relay/adapter examples without modifying `dm/alerts.go`.
 
 ## License
 
