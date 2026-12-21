@@ -145,6 +145,8 @@ func main() {
 	genCaddy := flag.Bool("caddy", false, "print the Caddyfile template and exit")
 	genTraefik := flag.Bool("traefik", false, "print the Traefik v3 dynamic YAML template and exit")
 	shadow := flag.Bool("shadow", false, "with -nginx, -caddy, or -traefik: observation mode")
+	mintSrc := flag.String("mint", "", "mint an out-of-band seeded canary token for <source> and exit")
+	mintHost := flag.String("host", "localhost", "with -mint: target hostname for internal_url")
 	showVer, health := flag.Bool("version", false, "print version and exit"), flag.Bool("healthcheck", false, "probe local /healthz endpoint and exit")
 	flag.Parse()
 	if handleMetaFlags(*showVer, *health) {
@@ -152,6 +154,9 @@ func main() {
 	}
 	proxyMode, err := selectProxyMode(*genNginx, *genCaddy, *genTraefik)
 	if err != nil {
+		log.Fatal(err)
+	}
+	if err := validateCLIModes(proxyMode, *mintSrc); err != nil {
 		log.Fatal(err)
 	}
 	secret, prevSecret := os.Getenv("DECOY_SECRET"), os.Getenv("DECOY_SECRET_PREVIOUS")
@@ -182,6 +187,12 @@ func main() {
 			log.Fatalf("LURES_CONFIG: %v", err)
 		}
 		fmt.Print(out)
+		return
+	}
+	if *mintSrc != "" {
+		if err := runMintCLI(os.Stdout, keys, compileLures(cfg), *mintSrc, *mintHost, time.Now()); err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 	edge, prevEdge := os.Getenv("EDGE_KEY"), os.Getenv("EDGE_KEY_PREVIOUS")

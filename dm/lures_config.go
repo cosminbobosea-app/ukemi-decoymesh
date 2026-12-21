@@ -17,10 +17,11 @@ const (
 
 // LuresConfig defines the top-level JSON schema for dynamic decoy lures.
 type LuresConfig struct {
-	Version   int              `json:"version"`
-	Defaults  LureDefaults     `json:"defaults"`
-	Labyrinth *LabyrinthConfig `json:"labyrinth,omitempty"`
-	Lures     []LureDef        `json:"lures"`
+	Version       int              `json:"version"`
+	Defaults      LureDefaults     `json:"defaults"`
+	Labyrinth     *LabyrinthConfig `json:"labyrinth,omitempty"`
+	SeededSources []string         `json:"seeded_sources,omitempty"`
+	Lures         []LureDef        `json:"lures"`
 }
 
 // LureDefaults holds default properties inherited by individual lures.
@@ -106,7 +107,7 @@ func (c *LuresConfig) Validate() error {
 			return fmt.Errorf("too many custom lures: maximum %d supported", maxCustomLures)
 		}
 	}
-	return nil
+	return validateSeededSources(c.SeededSources, seenID, customCount)
 }
 
 func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]struct{}) error {
@@ -211,9 +212,10 @@ func DefaultLuresConfig() *LuresConfig {
 }
 
 type compiledLures struct {
-	byRoute map[string]LureDef
-	codes   map[string]byte
-	names   map[byte]string
+	byRoute  map[string]LureDef
+	codes    map[string]byte
+	names    map[byte]string
+	bySource map[string]byte
 }
 
 func compileLures(cfg *LuresConfig) compiledLures {
@@ -221,12 +223,12 @@ func compileLures(cfg *LuresConfig) compiledLures {
 		cfg = DefaultLuresConfig()
 	}
 	res := compiledLures{
-		byRoute: make(map[string]LureDef, len(cfg.Lures)),
-		codes:   make(map[string]byte, len(cfg.Lures)),
-		names:   map[byte]string{1: "env", 2: "git-config", 3: "mesh-api"},
+		byRoute:  make(map[string]LureDef, len(cfg.Lures)),
+		codes:    make(map[string]byte, len(cfg.Lures)),
+		names:    map[byte]string{1: "env", 2: "git-config", 3: "mesh-api"},
+		bySource: make(map[string]byte, len(cfg.Lures)+len(cfg.SeededSources)+1),
 	}
-	var hasEnv, hasGit bool
-	nextCode := byte(4)
+	hasEnv, hasGit, nextCode := false, false, 4
 	for _, l := range cfg.Lures {
 		key := l.Method + " " + l.Path
 		res.byRoute[key] = l
@@ -237,9 +239,10 @@ func compileLures(cfg *LuresConfig) compiledLures {
 		case l.Path == "/.git/config" && !hasGit:
 			code, hasGit = 2, true
 		default:
-			code, nextCode = nextCode, nextCode+1
+			code, nextCode = byte(nextCode), nextCode+1
 		}
-		res.codes[key], res.names[code] = code, l.ID
+		res.codes[key], res.names[code], res.bySource[l.ID] = code, l.ID, code
 	}
+	registerSeededSources(&res, cfg.SeededSources, nextCode)
 	return res
 }
