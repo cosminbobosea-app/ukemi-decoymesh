@@ -1,0 +1,113 @@
+networks:
+  edge_net:
+    driver: bridge
+  internal_mesh:
+    internal: true
+
+services:
+  app:
+    image: nginx:1.27-alpine
+    networks:
+      - internal_mesh
+    command:
+      - /bin/sh
+      - -c
+      - |
+        cat <<'EOF' > /etc/nginx/conf.d/default.conf
+        server {
+            listen 80;
+            location = / { default_type text/plain; return 200 "APP OK\n"; }
+            location / { default_type text/plain; return 404 "NOT FOUND\n"; }
+        }
+        EOF
+        exec nginx -g 'daemon off;'
+
+  decoymesh:
+    build:
+      context: ./dm
+      dockerfile: Dockerfile
+    networks:
+      - internal_mesh
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - ./lures.example.json:/etc/decoymesh/lures.json:ro
+    environment:
+      DECOY_SECRET: ${DECOY_SECRET:?DECOY_SECRET must be set (min 32 chars)}
+      EDGE_KEY: ${EDGE_KEY:?EDGE_KEY must be set (min 32 chars)}
+      LURES_CONFIG: /etc/decoymesh/lures.json
+      LISTEN_ADDR: 0.0.0.0:8080
+      WEBHOOK_URL: ${WEBHOOK_URL:-http://webhook-sink:8090/}
+
+  webhook-sink:
+    image: python:3.12-alpine
+    profiles:
+      - demo
+    networks:
+      - internal_mesh
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    command:
+      - python3
+      - -u
+      - -c
+      - |
+        import http.server as h
+        class Sink(h.BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("Content-Length", "0"))
+                body = self.rfile.read(n).decode("utf-8", "replace")
+                print(body, flush=True)
+                self.send_response(200)
+                self.end_headers()
+            def log_message(self, *args):
+                pass
+        h.ThreadingHTTPServer(("0.0.0.0", 8090), Sink).serve_forever()
+
+  edge:
+    build:
+      context: ./dm
+      dockerfile_inline: |
+        FROM golang:1.22-alpine AS builder
+        WORKDIR /src
+        COPY go.mod ./
+        COPY *.go ./
+        RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/dm .
+
+        FROM nginx:1.27-alpine
+        COPY --from=builder /out/dm /usr/local/bin/dm
+    depends_on:
+      - app
+      - decoymesh
+    ports:
+      - "127.0.0.1:8088:80"
+    networks:
+      - edge_net
+      - internal_mesh
+    volumes:
+      - ./lures.example.json:/etc/decoymesh/lures.json:ro
+    environment:
+      DECOY_SECRET: ${DECOY_SECRET:?DECOY_SECRET must be set (min 32 chars)}
+      EDGE_KEY: ${EDGE_KEY:?EDGE_KEY must be set (min 32 chars)}
+      LURES_CONFIG: /etc/decoymesh/lures.json
+      APP_ADDR: app:80
+      DECOY_ADDR: decoymesh:8080
+      LISTEN_PORT: "80"
+    command:
+      - /bin/sh
+      - -c
+      - >
+        /usr/local/bin/dm -nginx |
+        envsubst '$${APP_ADDR} $${DECOY_ADDR} $${LISTEN_PORT} $${EDGE_KEY}'
+        > /etc/nginx/conf.d/default.conf &&
+        chmod 600 /etc/nginx/conf.d/default.conf &&
+        nginx -t &&
+        exec nginx -g 'daemon off;'
