@@ -1,5 +1,11 @@
 # Ukemi - DecoyMesh
 
+[![CI](https://github.com/cosminbobosea-app/ukemi-decoymesh/actions/workflows/ci.yml/badge.svg)](https://github.com/cosminbobosea-app/ukemi-decoymesh/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/cosminbobosea-app/ukemi-decoymesh)](https://github.com/cosminbobosea-app/ukemi-decoymesh/releases)
+[![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white)](dm/go.mod)
+[![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20%28stdlib%20only%29-brightgreen)](dm/go.mod)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
+
 Out-of-band deception, cryptographic canary tripwire, and asymmetric cost engine for APIs and autonomous AI agents.
 
 Ukemi - DecoyMesh runs as a lightweight sidecar next to your real application using **only the Go standard library** (zero external dependencies) and **Nginx** routing. It handles only explicit decoy routes that legitimate clients never call, mints verifiable HMAC canary tokens, alerts on confirmed replay, and diverts persistent agents into a bounded deterministic labyrinth while keeping real application traffic untouched.
@@ -14,6 +20,12 @@ Internet -> Nginx
               |     |-- sidecar down (502-504) -> Fallback @app
               |     |-- valid canary_replay ----> Webhook / SIEM + Bounded Labyrinth
 ```
+
+> **Why "Ukemi"?**
+> In Japanese, *ukemi* means receiving force safely without breaking structure. DecoyMesh applies that principle at the HTTP edge:
+> isolate decoy handling off the critical path (`-shadow` observation + `internal_mesh` sidecar),
+> absorb burst floods statically (`429 -> @devnull`, `8 MiB/min` budget) and redirect confirmed `canary_replay` momentum into a bounded deterministic labyrinth,
+> and fail open cleanly on outages or key changes (`502`–`504 -> @app`, `*_PREVIOUS` secret rotation) so legitimate traffic never drops.
 
 | Layer | When Active | Response | Defender Cost |
 | --- | --- | --- | --- |
@@ -47,13 +59,37 @@ Go benchmark summary (`-bench=BenchmarkLab -benchmem`):
 - `BenchmarkLabLabyrinthNaive`: `9,271,020 ns/op`, `423,404 B/op` served, `2,237,331 B/op` alloc (`27,180 allocs/op`)
 - `BenchmarkLabLabyrinthCautious`: `963,781 ns/op`, `42,987 B/op` served, `253,321 B/op` alloc (`2,817 allocs/op`)
 
+## How DecoyMesh Compares
+
+| Tool | Primary Role | Deployment / Dependencies | False-Positive Risk | API Credential-Replay Labyrinth | Fail-Open Safety |
+| --- | --- | --- | --- | --- | --- |
+| **Ukemi - DecoyMesh** | API decoy routes, HMAC canary tripwire, and post-replay bounded JSON labyrinth | Self-hosted Go stdlib sidecar (`0` deps) + Nginx; distroless multi-arch container | Very low (explicit unused routes + verified HMAC replay) | Yes (`8–32 KiB`, max 20 steps, AES-256-GCM cursor, `8 MiB/min` cap) | Yes (`429 -> @devnull`, `502–504 -> @app`, `-shadow` mode) |
+| **Thinkst Canarytokens** | Broad canary alerts (DNS, HTTP, AWS keys, documents, SQL) | Hosted SaaS or self-hosted Python/Redis/Docker stack | Very low (triggered on token access) | No (alerting tripwire only) | Out-of-band (not inline with app proxy) |
+| **Cloudflare AI Labyrinth** | Managed HTML link-maze trapping unauthorized web scrapers | Cloudflare CDN edge (managed SaaS) | Low (hidden links invisible to humans) | HTML crawler maze (not API canary-replay gated) | Managed at Cloudflare edge |
+| **Nepenthes / Iocaine** | Self-hosted Markov/procedural HTML tar-pits for web scrapers | Standalone Rust/Go/Lua HTTP server behind reverse proxy | Low–medium (depends on crawler/robots routing) | HTML scraper maze (no HMAC API credential tripwire) | Depends on operator proxy config |
+| **OpenCanary / T-Pot** | Multi-protocol network honeypots (SSH, SMB, HTTP, DBs) | Python daemon or full multi-container ELK/honeypot appliance | Low (dedicated decoy IPs/ports) | No (protocol emulation & telemetry) | Out-of-band (separate hosts/ports) |
+| **CrowdSec / Fail2ban** | Log-based intrusion detection and active IP banning | Host agent + parser/bouncer ecosystem (Go/Python) | Low–medium (threshold/rule tuning required) | No (detection & blocking; complements DecoyMesh via `#3`) | Depends on bouncer/remediation mode |
+
 ## Quick Start
 
 ### Prerequisites
 
-- Go `1.22+`
+- Go `1.22+` (when building from source)
 - Nginx and `envsubst` (`gettext-base`) for reverse-proxy integration
-- Docker and Docker Compose (optional, for the 30-second local demo)
+- Docker and Docker Compose (optional, for pre-built container pulls or the 30-second local demo)
+
+### Pre-built Images & Binaries
+
+Pull the multi-arch (`linux/amd64`, `linux/arm64`) non-root distroless image from GHCR (includes a built-in `/dm -healthcheck` `HEALTHCHECK`):
+
+```bash
+docker pull ghcr.io/cosminbobosea-app/ukemi-decoymesh:latest
+```
+
+Static cross-compiled binaries (`linux`/`darwin`, `amd64`/`arm64`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/cosminbobosea-app/ukemi-decoymesh/releases). Useful runtime flags (both evaluated before secret checks):
+
+- `./dm -version` — prints the build version and exits `0`.
+- `./dm -healthcheck` — probes local `http://127.0.0.1:<port>/healthz` (derived from `LISTEN_ADDR`, normalizing `0.0.0.0` / `::`) and exits `0` on `200 OK`. `/healthz` (`GET`/`HEAD`) returns `{"status":"ok"}` without `decoy_hit` logs or alerts and is never routed by Nginx.
 
 ### Quick Demo: 30-Second Docker Compose Stack
 
@@ -65,7 +101,7 @@ export EDGE_KEY="$(openssl rand -hex 32)"
 docker compose --profile demo up --build -d
 ```
 
-See [examples/docker/README.md](examples/docker/README.md) for copy-paste `curl` walkthroughs covering real traffic (`200`), decoy hits, `canary_replay` webhooks, labyrinth traversal, static `429 @devnull`, and fail-open outage fallback.
+See [examples/docker/README.md](examples/docker/README.md) for copy-paste `curl` walkthroughs covering real traffic (`200`), decoy hits, `canary_replay` webhooks, labyrinth traversal, static `429 @devnull`, and fail-open outage fallback. To record a reproducible terminal GIF of this stack using Charm `vhs`, run `vhs` against [examples/demo/demo.tape](examples/demo/demo.tape).
 
 ### 1. Build
 
@@ -108,22 +144,31 @@ nginx -t && nginx -s reload
 
 *(Protect the rendered Nginx config file: it contains `EDGE_KEY`.)*
 
-### 5. Custom Lures (`lures.json`)
+### 5. Zero-Downtime Secret Rotation
 
-By default, DecoyMesh serves built-in `/.env`, `/.git/config`, and `/mesh-<8-hex>/*` lures. To customize decoy routes without recompiling, copy `lures.example.json` and point `LURES_CONFIG` to it:
+Rotate `DECOY_SECRET` or `EDGE_KEY` without dropping active alerts, in-flight labyrinth sessions, or proxy trust:
+
+1. Move the current secret into `DECOY_SECRET_PREVIOUS` (or `EDGE_KEY_PREVIOUS`) and set a new distinct 32+ character `DECOY_SECRET` (or `EDGE_KEY`). Both optional variables fail fast if shorter than 32 characters or identical to the active secret.
+2. Re-render and reload Nginx (`./dm -nginx` automatically routes both `/mesh-<new8>/` and `/mesh-<old8>/` when `DECOY_SECRET_PREVIOUS` is set) and restart the sidecar. During overlap, previously minted canaries, old-prefix requests, in-flight AES-256-GCM cursors, and the previous `X-Edge-Key` remain accepted while all newly minted tokens and links use the active secret and prefix.
+3. After your rotation window (e.g., canary TTL or proxy rollout completes), unset `DECOY_SECRET_PREVIOUS` / `EDGE_KEY_PREVIOUS` and re-render Nginx to restore single-prefix routing.
+
+### 6. Custom Lures (`lures.json`) & AI-Agent Honey-OpenAPI Pack
+
+By default, DecoyMesh serves built-in `/.env`, `/.git/config`, and `/mesh-<8-hex>/*` lures. To customize decoy routes without recompiling, copy `lures.example.json` (or the curated AI-agent pack [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) covering `/openapi.json`, `/.well-known/openid-configuration`, `/.aws/credentials`, `/actuator/env`, `/.env`, and `/.git/config`) and point `LURES_CONFIG` to it:
 
 ```bash
-cp lures.example.json lures.json
+cp examples/lures/ai-agent-openapi.json lures.json
 export LURES_CONFIG="$(pwd)/lures.json"
 ./dm
 ```
 
 - **Schema (`lures.example.json`):** Each lure defines `id`, `path`, `method`, `status`, optional `content_type`, `body_lines` (joined with `\n`), and `canary` (`inject` + `placeholder`, e.g. `{{CANARY_TOKEN}}`).
-- **Strict decoding:** Uses Go stdlib `encoding/json` with `DisallowUnknownFields()` and rejects any trailing non-whitespace data after the root JSON object.
-- **Fail-fast validation:** Startup exits non-zero on invalid `version`, empty `lures`, duplicate `id` or `method + path`, root path `/`, double slashes (`//`), path traversal (`..`), query strings (`?`), unsafe/non-ASCII Nginx path characters, invalid methods, status codes outside `200..599` or reserved for proxy error pages (`429`, `502`–`504`, which conflict with `proxy_intercept_errors on;`), bodies exceeding `64 KiB` per lure, missing canary placeholders, or more than `252` custom lures (`maxCustomLures = 252`). Configured `HEAD` lures send headers and status without writing a body, and lures omitting `content_type` (with empty `defaults.content_type`) fall back to `text/plain; charset=utf-8`.
-- **Automatic Nginx route generation:** When `LURES_CONFIG` is set, `./dm -nginx` and `./dm -nginx -shadow` automatically emit exact-match `location = <path>` blocks (deduplicated by path, sorted alphabetically, with strict printable-ASCII anti-injection path validation) routing through the `decoy` / `app` upstreams while keeping `/mesh-<8-hex>/` intact. When `LURES_CONFIG` is unset, exact v1.0–v1.3 output is preserved.
+- **Active `defaults`:** `defaults.canary_ttl_hours` (`0` -> default `720`h / 30 days, or `24..2160` mapped with day granularity via `ceil(hours/24)`) and `defaults.labyrinth_depth_cap` (`0` -> default `20`, or `1..20`) are enforced at runtime.
+- **Anti-fingerprinting `"labyrinth"` block (optional):** Override `routes`, `services`, `regions`, `owners`, `internal_domain`, `cursor_params`, `node_prefix`, and `record_prefix` (max 32 entries/list, `1..64` printable ASCII chars, strict allowlists) while preserving the `[8 KiB, 32 KiB]` page size and `8 MiB/min` budget invariants.
+- **Strict decoding & fail-fast validation:** Uses Go stdlib `encoding/json` with `DisallowUnknownFields()` and rejects trailing data, invalid `version`, empty `lures`, duplicate `id` or `method + path`, root `/`, reserved `/healthz`, double slashes (`//`), path traversal (`..`), query strings (`?`), unsafe/non-ASCII Nginx path characters, invalid methods, status codes outside `200..599` or reserved for proxy error pages (`429`, `502`–`504`), bodies exceeding `64 KiB`, missing canary placeholders, or more than `252` custom lures (`maxCustomLures = 252`). Configured `HEAD` lures send headers and status without a body, and empty `content_type` falls back to `text/plain; charset=utf-8`.
+- **Automatic Nginx route generation:** When `LURES_CONFIG` is set, `./dm -nginx` and `./dm -nginx -shadow` automatically emit exact-match `location = <path>` blocks (deduplicated by path, sorted alphabetically, with strict printable-ASCII anti-injection validation) routing through `decoy` / `app` while keeping `/mesh-<8-hex>/` intact (never routing `/healthz`). When `LURES_CONFIG` is unset, exact v1.0–v1.3 output is preserved.
 
-### 6. Run Tests, Benchmarks, and End-to-End Verification
+### 7. Run Tests, Benchmarks, and End-to-End Verification
 
 ```bash
 cd dm

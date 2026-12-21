@@ -1,5 +1,7 @@
 name: ci
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -13,6 +15,13 @@ jobs:
           go-version: stable
           cache: false
       - run: sudo apt-get update && sudo apt-get install -y nginx gettext-base
+      - name: Verify zero external dependencies
+        run: |
+          test "$(grep -c '^require' go.mod || true)" -eq 0
+          test ! -f go.sum
       - run: test -z "$(gofmt -l .)"
-      - run: go vet ./... && go test ./...
-      - run: go build -o dm . && sudo bash e2e.sh
+      - run: go vet ./... && go test -race -count=1 ./...
+      - run: go build -o dm . && sudo bash e2e.sh && rm -f dm
+      - name: Validate docker-compose.yml
+        working-directory: .
+        run: DECOY_SECRET="$(openssl rand -hex 32)" EDGE_KEY="$(openssl rand -hex 32)" docker compose --profile demo config --quiet
