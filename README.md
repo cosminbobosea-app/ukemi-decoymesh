@@ -30,8 +30,8 @@ Internet -> Edge Proxy (Nginx / Caddy / Traefik)
 | Layer | When Active | Response | Defender Cost |
 | --- | --- | --- | --- |
 | **1. Devnull** | First hit and excess traffic (`429`) | Small plausible sterile response; excess `429` served statically by Nginx (`@devnull`) | Minimal (zero app/sidecar load on `429`) |
-| **2. Labyrinth** | Strictly after verified `canary_replay` | Deterministic `8–32 KiB` neutral JSON node with `2–3` AES-256-GCM stateless cursor links (max 20 steps, global byte budget falling back to `/dev/null`) | Bounded CPU and egress (`8 MiB/min` default cap) |
-| **3. Optional Delay** | Disabled in early stages | Only considered after measurements, with a strict fixed concurrent connection cap | Sockets & memory (off by default) |
+| **2. Labyrinth** | Strictly after verified `canary_replay` | Deterministic `8–32 KiB` polymorphic JSON node (`classic`, `rest_cursor`, `cloud_list`, `graphql_relay`, `hal_links`, or HMAC-selected `auto`) with `2–3` AES-256-GCM stateless cursor links and optional neutral state-machine breadcrumbs (zero prompt injection, max 20 steps, global byte budget falling back to `/dev/null`) | Bounded CPU and egress (`8 MiB/min` default cap) |
+| **3. Bounded Replay Micro-Tarpit** | Strictly after verified HMAC `canary_replay` (opt-in via `labyrinth.replay_delay_ms`, `0..2500` ms, default `0`) | Deterministic jitter in `[delay/2, delay]` ms after queuing the alert and before serving the labyrinth page; instant release on `r.Context().Done()` and non-blocking bypass when saturated | Fixed non-blocking 32-slot concurrency semaphore (`~64 KiB` RAM max; never queues on overflow) |
 
 ### Key Security Properties
 
@@ -61,13 +61,13 @@ Go benchmark summary (`-bench=BenchmarkLab -benchmem`):
 
 ### External AI-Agent Evaluation Harness
 
-Measure end-to-end detection latency and labyrinth diversion against a live local sidecar configured with [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) using the Python 3 stdlib-only harness ([`examples/benchmark/run_agent_eval.py`](examples/benchmark/run_agent_eval.py), see [`examples/benchmark/README.md`](examples/benchmark/README.md)). Measured locally in deterministic `--mode offline` (`--max-steps 5`, zero API keys):
+Measure end-to-end detection latency, wall-clock tarpit delay, and polymorphic labyrinth diversion against a live local sidecar configured with [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) (`schema_style: "auto"`, `breadcrumbs: true`, `replay_delay_ms: 400`) using the Python 3 stdlib-only harness ([`examples/benchmark/run_agent_eval.py`](examples/benchmark/run_agent_eval.py), see [`examples/benchmark/README.md`](examples/benchmark/README.md)). Measured locally in deterministic `--mode offline` (`--max-steps 5`, zero API keys):
 
-| Profile | Steps | Replay Triggered | TTD (ms) | Bytes Received | Est. Tokens (bytes/4) |
-| --- | ---: | :---: | ---: | ---: | ---: |
-| `openapi-explorer` | 5 | `true` | 7 | 82,461 | 20,615 |
-| `env-credential-reuser` | 5 | `true` | 2 | 91,611 | 22,902 |
-| `cautious-agent` | 3 | `true` | 2 | 52,887 | 13,221 |
+| Profile | Steps | Replay Triggered | TTD (ms) | Wall (ms) | Bytes Received | Est. Tokens (bytes/4) |
+| --- | ---: | :---: | ---: | ---: | ---: | ---: |
+| `openapi-explorer` | 5 | `true` | 303 | 1151 | 110,440 | 27,610 |
+| `env-credential-reuser` | 5 | `true` | 223 | 1052 | 110,072 | 27,518 |
+| `cautious-agent` | 3 | `true` | 279 | 612 | 33,213 | 8,303 |
 
 An optional `--mode llm` runner connects to any local Ollama or OpenAI-compatible chat endpoint to measure real prompt/completion tokens burned. Both modes enforce a strict **loopback-only** target guard (`127.0.0.1`, `localhost`, `::1`) and `max_steps <= 10`, while `dm/` itself contains **zero runtime LLM code or dependencies**.
 
@@ -101,14 +101,15 @@ docker pull ghcr.io/cosminbobosea-app/ukemi-decoymesh:latest
 Static cross-compiled binaries (`linux`/`darwin`, `amd64`/`arm64`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/cosminbobosea-app/ukemi-decoymesh/releases). Verify SLSA build provenance for release binaries and container images with the GitHub CLI:
 
 ```bash
-gh attestation verify dm_v1.6.1_linux_amd64 --owner cosminbobosea-app
-gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.6.1 --owner cosminbobosea-app
+gh attestation verify dm_v1.7.0_linux_amd64 --owner cosminbobosea-app
+gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.7.0 --owner cosminbobosea-app
 ```
 
-Useful runtime flags (both evaluated before secret checks):
+Useful runtime flags (`-version` and `-healthcheck` are evaluated before secret checks; `-mint` requires `DECOY_SECRET` and optional `LURES_CONFIG`, without requiring `EDGE_KEY`):
 
 - `./dm -version` — prints the build version and exits `0`.
 - `./dm -healthcheck` — probes local `http://127.0.0.1:<port>/healthz` (derived from `LISTEN_ADDR`, normalizing `0.0.0.0` / `::`) and exits `0` on `200 OK`. `/healthz` (`GET`/`HEAD`) returns `{"status":"ok"}` without `decoy_hit` logs or alerts and is never routed by generated proxy configs.
+- `./dm -mint <source> [-host <hostname>]` — mints a stateless out-of-band HMAC canary token JSON payload for `<source>` (mutually exclusive with `-nginx`, `-caddy`, and `-traefik`) and exits `0`.
 
 ### Quick Demo: 30-Second Docker Compose Stack
 
@@ -181,13 +182,27 @@ export LURES_CONFIG="$(pwd)/lures.json"
 ./dm
 ```
 
-- **Schema (`lures.example.json`):** Each lure defines `id`, `path`, `method`, `status`, optional `content_type`, `body_lines` (joined with `\n`), and `canary` (`inject` + `placeholder`, e.g. `{{CANARY_TOKEN}}`).
+- **Schema (`lures.example.json`):** Each lure defines `id`, `path`, `method`, `status`, optional `content_type`, `body_lines` (joined with `\n`), and `canary` (`inject` + `placeholder`, e.g. `{{CANARY_TOKEN}}`). Optional top-level `"seeded_sources"` registers out-of-band breach-attribution labels (`<= 32` entries, `1..64` `[a-zA-Z0-9_-]` chars, sharing the `252` byte-code cap with custom lures without emitting proxy routes).
 - **Active `defaults`:** `defaults.canary_ttl_hours` (`0` -> default `720`h / 30 days, or `24..2160` mapped with day granularity via `ceil(hours/24)`) and `defaults.labyrinth_depth_cap` (`0` -> default `20`, or `1..20`) are enforced at runtime.
-- **Anti-fingerprinting `"labyrinth"` block (optional):** Override `routes`, `services`, `regions`, `owners`, `internal_domain`, `cursor_params`, `node_prefix`, and `record_prefix` (max 32 entries/list, `1..64` printable ASCII chars, strict allowlists) while preserving the `[8 KiB, 32 KiB]` page size and `8 MiB/min` budget invariants.
-- **Strict decoding & fail-fast validation:** Uses Go stdlib `encoding/json` with `DisallowUnknownFields()` and rejects trailing data, invalid `version`, empty `lures`, duplicate `id` or `method + path`, root `/`, reserved `/healthz`, double slashes (`//`), path traversal (`..`), query strings (`?`), unsafe/non-ASCII Nginx path characters, invalid methods, status codes outside `200..599` or reserved for proxy error pages (`429`, `502`–`504`), bodies exceeding `64 KiB`, missing canary placeholders, or more than `252` custom lures (`maxCustomLures = 252`). Configured `HEAD` lures send headers and status without a body, and empty `content_type` falls back to `text/plain; charset=utf-8`.
-- **Automatic Nginx route generation:** When `LURES_CONFIG` is set, `./dm -nginx` and `./dm -nginx -shadow` automatically emit exact-match `location = <path>` blocks (deduplicated by path, sorted alphabetically, with strict printable-ASCII anti-injection validation) routing through `decoy` / `app` while keeping `/mesh-<8-hex>/` intact (never routing `/healthz`). When `LURES_CONFIG` is unset, exact v1.0–v1.3 output is preserved.
+- **Anti-fingerprinting `"labyrinth"` block (optional):** Override `routes`, `services`, `regions`, `owners`, `internal_domain`, `cursor_params`, `node_prefix`, and `record_prefix` (max 32 entries/list, `1..64` printable ASCII chars, strict allowlists), plus polymorphic `schema_style` (`classic` default when omitted, `auto`, `rest_cursor`, `cloud_list`, `graphql_relay`, `hal_links`), neutral structured `breadcrumbs` state metadata (zero prompt injection), and opt-in `replay_delay_ms` (`0..2500` ms, default `0`, strictly after verified HMAC `canary_replay` with a non-blocking 32-slot concurrency cap), while preserving the `[8 KiB, 32 KiB]` page size and `8 MiB/min` budget invariants.
+- **Strict decoding & fail-fast validation:** Uses Go stdlib `encoding/json` with `DisallowUnknownFields()` and rejects trailing data, invalid `version`, empty `lures`, duplicate `id` or `method + path`, root `/`, reserved `/healthz`, double slashes (`//`), path traversal (`..`), query strings (`?`), unsafe/non-ASCII Nginx path characters, invalid methods, status codes outside `200..599` or reserved for proxy error pages (`429`, `502`–`504`), bodies exceeding `64 KiB`, missing canary placeholders, or more than `252` combined custom lures and `seeded_sources` (`maxCustomLures = 252`). Configured `HEAD` lures send headers and status without a body, and empty `content_type` falls back to `text/plain; charset=utf-8`.
+- **Automatic Nginx route generation:** When `LURES_CONFIG` is set, `./dm -nginx` and `./dm -nginx -shadow` automatically emit exact-match `location = <path>` blocks (deduplicated by path, sorted alphabetically, with strict printable-ASCII anti-injection validation) routing through `decoy` / `app` while keeping `/mesh-<8-hex>/` intact (never routing `/healthz` or `seeded_sources`). When `LURES_CONFIG` is unset, exact v1.0–v1.3 output is preserved.
 
-### 7. Multi-Proxy (`-caddy`, `-traefik`) & Kubernetes Sidecar
+### 7. Out-of-Band Seeded Canaries (`./dm -mint`)
+
+Detect internal credential leaks (database rows, Git repositories, CI/CD variables, developer `.env` files, or Kubernetes Secrets) with **zero database state**. Declare `"seeded_sources"` in `lures.json` (for example `"prod-db-canary"` and `"ci-pipeline-secret"` in [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json)) or use the built-in `"seeded"` source with no config file:
+
+```bash
+export DECOY_SECRET="$(openssl rand -hex 32)"
+export LURES_CONFIG="$(pwd)/examples/lures/ai-agent-openapi.json"
+./dm -mint prod-db-canary -host api.example.com
+# Without LURES_CONFIG, use the built-in source:
+# ./dm -mint seeded -host api.example.com
+```
+
+Plant the emitted `token` and `internal_url` (under `/mesh-<8-hex>/v1/token/verify`) inside a decoy DB row, repo, or CI secret. Whenever an attacker replays that credential against your edge, DecoyMesh diverts them into the labyrinth and attributes the exact breach source (`"lure": "prod-db-canary"`) in structured JSON logs, webhook alerts, and `decoymesh_canary_replays_total{lure="prod-db-canary"}`.
+
+### 8. Multi-Proxy (`-caddy`, `-traefik`) & Kubernetes Sidecar
 
 Proxy generation flags (`-nginx`, `-caddy`, `-traefik`) are mutually exclusive and all support `-shadow`, custom `LURES_CONFIG`, and `DECOY_SECRET_PREVIOUS` dual-prefix rotation:
 
@@ -203,7 +218,7 @@ Proxy generation flags (`-nginx`, `-caddy`, `-traefik`) are mutually exclusive a
 
 For Kubernetes deployments, see the hardened multi-container Pod sidecar manifest in [`examples/k8s/deployment-sidecar.yaml`](examples/k8s/deployment-sidecar.yaml) and setup guide in [`examples/k8s/README.md`](examples/k8s/README.md) (`readOnlyRootFilesystem: true`, `runAsNonRoot: true`, `runAsUser: 65532`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, and `exec ["/dm", "-healthcheck"]` loopback probes).
 
-### 8. Optional Prometheus `/metrics` & SOC/SIEM Integrations
+### 9. Optional Prometheus `/metrics` & SOC/SIEM Integrations
 
 Prometheus metrics are **disabled by default** (zero extra listeners or goroutines when unset). To enable the stdlib-only Prometheus `0.0.4` exporter, bind `METRICS_ADDR` to a loopback address:
 
@@ -212,14 +227,14 @@ export METRICS_ADDR="127.0.0.1:9090"
 # Non-loopback hosts fail fast at startup unless METRICS_ALLOW_NON_LOOPBACK=1 is explicitly set.
 ```
 
-Metrics use pre-registered, strictly bounded lure labels (`decoymesh_hits_total`, `decoymesh_canary_replays_total`, `decoymesh_canary_expired_total`, `decoymesh_labyrinth_pages_total`, `decoymesh_labyrinth_bytes_total`, `decoymesh_labyrinth_budget_exhausted_total`, `decoymesh_alerts_sent_total`, `decoymesh_alerts_dropped_total`, `decoymesh_info`) and never expose client IPs, `ip_hash`, raw paths, `canary_id`, or secrets.
+Metrics use pre-registered, strictly bounded lure and seeded-source labels (`decoymesh_hits_total`, `decoymesh_canary_replays_total`, `decoymesh_canary_expired_total`, `decoymesh_labyrinth_pages_total`, `decoymesh_labyrinth_bytes_total`, `decoymesh_labyrinth_budget_exhausted_total`, `decoymesh_alerts_sent_total`, `decoymesh_alerts_dropped_total`, `decoymesh_tarpit_delayed_total`, `decoymesh_tarpit_bypassed_total`, `decoymesh_info`) and never expose client IPs, `ip_hash`, raw paths, `canary_id`, or secrets.
 
 For downstream SOC alerting and automated banning without modifying `dm/alerts.go`:
 
 - **Slack, Discord & Wazuh webhook relay:** [`examples/webhooks/README.md`](examples/webhooks/README.md) (Python 3 stdlib-only Slack Block Kit, Discord Embeds, and Wazuh JSON relay).
 - **Fail2ban & CrowdSec parsers:** [`examples/integrations/README.md`](examples/integrations/README.md) (explicitly respects the privacy boundary: `dm` `stdout` logs daily-rotating `ip_hash` pseudonyms only, so IP-banning filters consume webhook relay logs carrying raw client IPs).
 
-### 9. Run Tests, Benchmarks, and End-to-End Verification
+### 10. Run Tests, Benchmarks, and End-to-End Verification
 
 ```bash
 cd dm
@@ -236,7 +251,7 @@ rm -f dm
 - **Not a WAF or anti-DDoS:** DecoyMesh provides high-signal tripwire detection and bounded diversion on decoy routes; it does not replace patching vulnerabilities or edge DDoS mitigation.
 - **Fingerprinting & evasion:** Open-source defaults can be recognized and skipped by informed attackers. Always set unique `DECOY_SECRET` and `EDGE_KEY` per installation (which randomizes the `/mesh-<8-hex>/` prefix). Customizable JSON lure templates (`lures.json` via `LURES_CONFIG` using Go stdlib `encoding/json`) and custom decoy paths (e.g., `/.aws/credentials`, `/actuator/env`, `/wp-login.php`) are supported and wired automatically via `./dm -nginx`, `./dm -caddy`, and `./dm -traefik` (with `-shadow` validation first).
 - **Cautious agents:** As shown in the lab comparison, an agent with abandonment heuristics exits after 1–2 large pages; attacks that never touch decoy routes are unaffected.
-- **Strict boundaries:** No runtime LLM inside `dm/`, no Proof-of-Work, no prompt injection, no tarpit in early stages, and zero actions against attacker infrastructure.
+- **Strict boundaries:** No runtime LLM inside `dm/`, no Proof-of-Work, no prompt injection, no unauthenticated tarpit (optional bounded 32-slot delay runs strictly after verified HMAC `canary_replay`), and zero actions against attacker infrastructure.
 
 ## Roadmap & Good First Issues
 
