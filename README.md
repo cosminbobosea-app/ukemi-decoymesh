@@ -55,48 +55,50 @@ Internet -> Edge Proxy (Nginx / Caddy / Traefik)
 
 ## Performance & Benchmarks
 
-### Runtime Footprint & Throughput (`v1.7.1`)
+### Runtime Footprint & Throughput (`v1.8.0`)
 
-Measured on `linux/amd64` (4 vCPU Intel Xeon @ 2.00GHz, Go 1.24.3, `LURES_CONFIG=examples/lures/ai-agent-openapi.json`, `METRICS_ADDR` enabled):
+Measured on `linux/amd64` (4 vCPU Intel Xeon @ 2.00GHz, Go 1.24.3, `LURES_CONFIG=examples/lures/ai-agent-openapi.json`, `POLICIES_CONFIG` + `METRICS_ADDR` enabled):
 
 | Metric | Value |
 | --- | --- |
-| Static binary (`CGO_ENABLED=0`, `-trimpath -ldflags="-s -w"`) | `~5.8 MiB` (Go 1.22 release) / `6.4 MiB` (Go 1.24) |
-| Idle RSS memory | `6.1 MiB` (`6,272 KiB`) |
-| RSS memory after 2,400 concurrent requests (20 workers) | `12.4 MiB` (`12,652 KiB`) |
-| `GET /healthz` latency | `0.76 ms` (`p50`) / `0.99 ms` (`p95`) |
-| `GET /.env` decoy hit + HMAC mint latency | `0.79 ms` (`p50`) / `1.01 ms` (`p95`) |
-| Concurrent decoy throughput (20 workers, 2,000 requests) | `1,171 req/s` (`1.71 s` total, client-limited) |
-| Replay micro-tarpit ceiling | Fixed 32-slot non-blocking semaphore (`~64 KiB` RAM max) |
+| Static binary (`CGO_ENABLED=0`, `-trimpath -ldflags="-s -w"`) | `5.6 MiB` (Go 1.22 release) / `6.4 MiB` (Go 1.24) |
+| Idle RSS memory | `6.7 MiB` (`6,848 KiB`) |
+| RSS memory after 2,800 requests (incl. 2,000 concurrent across 20 workers) | `12.7 MiB` (`13,000 KiB`) |
+| `GET /healthz` latency | `0.65 ms` (`p50`) / `0.79 ms` (`p95`) |
+| `GET /.env` decoy hit + HMAC mint latency | `0.69 ms` (`p50`) / `0.84 ms` (`p95`) |
+| `POST /internal/verify-token` loopback latency | `0.69 ms` (`p50`) / `0.88 ms` (`p95`) |
+| `POST /internal/decide` loopback latency | `0.70 ms` (`p50`) / `0.90 ms` (`p95`) |
+| Concurrent decoy throughput (20 workers, 2,000 requests) | `1,388 req/s` (`1.44 s` total, client-limited) |
+| Replay micro-tarpit & causal sandbox ceilings | `32`-slot semaphore (`~64 KiB` RAM max) + `256`-session causal LRU (`< 1 MiB` RAM max) |
 
-### Lab Comparison Results (`v1.7.1`)
+### Lab Comparison Results (`v1.8.0`)
 
 Measured locally with deterministic Go HTTP agent simulators (`go test -v -run TestLabComparison ./...` and `go test -bench=BenchmarkLab -benchmem -run=^$ ./...` on `linux/amd64`, Intel Xeon @ 2.00GHz, Go 1.24.3):
 
 | Mode | Agent | Steps | Server Bytes | Est. Tokens (bytes/4) | Server CPU (ms) | Alloc (KiB / count) | Est. Tokens / Byte | Est. Tokens / CPU ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| baseline (devnull) | naive | 1 | 105 | 26 | 0.311 | 23.9 / 197 | 0.2476 | 84 |
-| labyrinth (step 5) | naive | 21 | 448375 | 112093 | 9.360 | 2794.5 / 40979 | 0.2500 | 11976 |
-| baseline (devnull) | cautious | 1 | 105 | 26 | 0.044 | 18.1 / 142 | 0.2476 | 591 |
-| labyrinth (step 5) | cautious | 2 | 35678 | 8919 | 0.674 | 219.4 / 3328 | 0.2500 | 13233 |
+| baseline (devnull) | naive | 1 | 105 | 26 | 0.282 | 28.7 / 215 | 0.2476 | 92 |
+| labyrinth (step 5) | naive | 21 | 405777 | 101444 | 7.838 | 2479.0 / 37419 | 0.2500 | 12943 |
+| baseline (devnull) | cautious | 1 | 105 | 26 | 0.053 | 18.6 / 151 | 0.2476 | 491 |
+| labyrinth (step 5) | cautious | 2 | 41703 | 10425 | 0.730 | 252.3 / 3864 | 0.2500 | 14281 |
 
 *Note: `est_tokens` is a theoretical estimate (`server_bytes / 4`), not a measurement from an LLM provider. Real agents may truncate, filter, or abandon earlier.*
 
 Go benchmark summary (`-bench=BenchmarkLab -benchmem`):
 
-- `BenchmarkLabBaselineNaive`: `139,132 ns/op`, `105 B/op` served, `38,353 B/op` alloc (`154 allocs/op`)
-- `BenchmarkLabLabyrinthNaive`: `11,209,245 ns/op`, `428,391 B/op` served, `2,612,480 B/op` alloc (`39,101 allocs/op`)
-- `BenchmarkLabLabyrinthCautious`: `1,423,065 ns/op`, `42,778 B/op` served, `288,525 B/op` alloc (`3,970 allocs/op`)
+- `BenchmarkLabBaselineNaive`: `131,636 ns/op`, `105 B/op` served, `60,845 B/op` alloc (`163 allocs/op`)
+- `BenchmarkLabLabyrinthNaive`: `11,146,692 ns/op`, `424,695 B/op` served, `2,621,665 B/op` alloc (`38,929 allocs/op`)
+- `BenchmarkLabLabyrinthCautious`: `1,340,507 ns/op`, `42,631 B/op` served, `311,549 B/op` alloc (`3,974 allocs/op`)
 
 ### External AI-Agent Evaluation Harness
 
-Measure end-to-end detection latency, wall-clock tarpit delay, and polymorphic labyrinth diversion against a live local sidecar configured with [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) (`schema_style: "auto"`, `breadcrumbs: true`, `replay_delay_ms: 400`) using the Python 3 stdlib-only harness ([`examples/benchmark/run_agent_eval.py`](examples/benchmark/run_agent_eval.py), see [`examples/benchmark/README.md`](examples/benchmark/README.md)). Measured locally on `v1.7.1` (with inner-item polymorphic morphing) in deterministic `--mode offline` (`--max-steps 5`, zero API keys):
+Measure end-to-end detection latency, wall-clock tarpit delay, and polymorphic labyrinth diversion against a live local sidecar configured with [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) (`schema_style: "auto"`, `breadcrumbs: true`, `replay_delay_ms: 400`, `stateful_causality: true`) using the Python 3 stdlib-only harness ([`examples/benchmark/run_agent_eval.py`](examples/benchmark/run_agent_eval.py), see [`examples/benchmark/README.md`](examples/benchmark/README.md)). Measured locally on `v1.8.0` (with `stateful_causality: true`) in deterministic `--mode offline` (`--max-steps 5`, zero API keys):
 
 | Profile | Steps | Replay Triggered | TTD (ms) | Wall (ms) | Bytes Received | Est. Tokens (bytes/4) |
 | --- | ---: | :---: | ---: | ---: | ---: | ---: |
-| `openapi-explorer` | 5 | `true` | 369 | 1,375 | 76,350 | 19,087 |
-| `env-credential-reuser` | 5 | `true` | 281 | 1,088 | 71,754 | 17,938 |
-| `cautious-agent` | 3 | `true` | 268 | 609 | 47,878 | 11,969 |
+| `openapi-explorer` | 5 | `true` | 425 | 1,335 | 78,355 | 19,588 |
+| `env-credential-reuser` | 5 | `true` | 210 | 1,117 | 79,484 | 19,871 |
+| `cautious-agent` | 3 | `true` | 275 | 672 | 39,258 | 9,814 |
 
 An optional `--mode llm` runner connects to any local Ollama or OpenAI-compatible chat endpoint to measure real prompt/completion tokens burned. Both modes enforce a strict **loopback-only** target guard (`127.0.0.1`, `localhost`, `::1`) and `max_steps <= 10`, while `dm/` itself contains **zero runtime LLM code or dependencies**.
 
@@ -213,7 +215,7 @@ export LURES_CONFIG="$(pwd)/lures.json"
 
 - **Schema (`lures.example.json`):** Each lure defines `id`, `path`, `method`, `status`, optional `content_type`, `body_lines` (joined with `\n`), and `canary` (`inject` + `placeholder`, e.g. `{{CANARY_TOKEN}}`). Optional top-level `"seeded_sources"` registers out-of-band breach-attribution labels (`<= 32` entries, `1..64` `[a-zA-Z0-9_-]` chars, sharing the `252` byte-code cap with custom lures without emitting proxy routes).
 - **Active `defaults`:** `defaults.canary_ttl_hours` (`0` -> default `720`h / 30 days, or `24..2160` mapped with day granularity via `ceil(hours/24)`) and `defaults.labyrinth_depth_cap` (`0` -> default `20`, or `1..20`) are enforced at runtime.
-- **Anti-fingerprinting `"labyrinth"` block (optional):** Override `routes`, `services`, `regions`, `owners`, `internal_domain`, `cursor_params`, `node_prefix`, and `record_prefix` (max 32 entries/list, `1..64` printable ASCII chars, strict allowlists), plus polymorphic `schema_style` (`classic` default when omitted, `auto`, `rest_cursor`, `cloud_list`, `graphql_relay`, `hal_links`), neutral structured `breadcrumbs` state metadata (zero prompt injection), and opt-in `replay_delay_ms` (`0..2500` ms, default `0`, strictly after verified HMAC `canary_replay` with a non-blocking 32-slot concurrency cap), while preserving the `[8 KiB, 32 KiB]` page size and `8 MiB/min` budget invariants.
+- **Anti-evasion & `"labyrinth"` block (optional):** Top-level `route_prefix`, `token_prefix`, and safe `response_headers` align pre-replay presentation with the real stack. Under `"labyrinth"`, override `routes`, `services`, `regions`, `owners`, `internal_domain`, `cursor_params`, `node_prefix`, and `record_prefix` (max 32 entries/list, `1..64` printable ASCII chars, strict allowlists), plus polymorphic `schema_style` (`classic` default when omitted, `auto`, `rest_cursor`, `cloud_list`, `graphql_relay`, `hal_links`), neutral structured `breadcrumbs` state metadata (zero prompt injection), opt-in `replay_delay_ms` (`0..2500` ms, default `0`, strictly after verified HMAC `canary_replay` with a non-blocking 32-slot concurrency cap), and opt-in `stateful_causality: true` (bounded per-canary CRUD sandbox), while preserving the `[8 KiB, 32 KiB]` page size and `8 MiB/min` budget invariants.
 - **Strict decoding & fail-fast validation:** Uses Go stdlib `encoding/json` with `DisallowUnknownFields()` and rejects trailing data, invalid `version`, empty `lures`, duplicate `id` or `method + path`, root `/`, reserved `/healthz`, double slashes (`//`), path traversal (`..`), query strings (`?`), unsafe/non-ASCII Nginx path characters, invalid methods, status codes outside `200..599` or reserved for proxy error pages (`429`, `502`–`504`), bodies exceeding `64 KiB`, missing canary placeholders, or more than `252` combined custom lures and `seeded_sources` (`maxCustomLures = 252`). Configured `HEAD` lures send headers and status without a body, and empty `content_type` falls back to `text/plain; charset=utf-8`.
 - **Automatic Nginx route generation:** When `LURES_CONFIG` is set, `./dm -nginx` and `./dm -nginx -shadow` automatically emit exact-match `location = <path>` blocks (deduplicated by path, sorted alphabetically, with strict printable-ASCII anti-injection validation) routing through `decoy` / `app` while keeping `/mesh-<8-hex>/` intact (never routing `/healthz` or `seeded_sources`). When `LURES_CONFIG` is unset, exact v1.0–v1.3 output is preserved.
 
@@ -256,13 +258,14 @@ export METRICS_ADDR="127.0.0.1:9090"
 # Non-loopback hosts fail fast at startup unless METRICS_ALLOW_NON_LOOPBACK=1 is explicitly set.
 ```
 
-Metrics use pre-registered, strictly bounded lure and seeded-source labels (`decoymesh_hits_total`, `decoymesh_canary_replays_total`, `decoymesh_canary_expired_total`, `decoymesh_labyrinth_pages_total`, `decoymesh_labyrinth_bytes_total`, `decoymesh_labyrinth_budget_exhausted_total`, `decoymesh_alerts_sent_total`, `decoymesh_alerts_dropped_total`, `decoymesh_tarpit_delayed_total`, `decoymesh_tarpit_bypassed_total`, `decoymesh_info`) and never expose client IPs, `ip_hash`, raw paths, `canary_id`, or secrets.
+Metrics use pre-registered, strictly bounded lure and seeded-source labels (`decoymesh_hits_total`, `decoymesh_canary_replays_total`, `decoymesh_canary_expired_total`, `decoymesh_labyrinth_pages_total`, `decoymesh_labyrinth_bytes_total`, `decoymesh_labyrinth_budget_exhausted_total`, `decoymesh_alerts_sent_total`, `decoymesh_alerts_dropped_total`, `decoymesh_tarpit_delayed_total`, `decoymesh_tarpit_bypassed_total`, `decoymesh_decide_verdicts_total`, `decoymesh_verify_token_hits_total`, `decoymesh_info`) and never expose client IPs, `ip_hash`, raw paths, `canary_id`, or secrets.
 
 For downstream SOC alerting and automated banning without modifying `dm/alerts.go`:
 
 - **Slack, Discord & Wazuh webhook relay:** [`examples/webhooks/README.md`](examples/webhooks/README.md) (Python 3 stdlib-only Slack Block Kit, Discord Embeds, and Wazuh JSON relay).
 - **OpenTelemetry (OTLP/HTTP) log relay:** [`examples/webhooks/otlp/README.md`](examples/webhooks/otlp/README.md) (Python 3 stdlib-only OTLP/HTTP JSON log relay, contributed in [#9](https://github.com/cosminbobosea-app/ukemi-decoymesh/pull/9)).
 - **HMAC-verified containment receiver:** [`examples/webhooks/containment.py`](examples/webhooks/containment.py) (verifies `X-DecoyMesh-Signature` over exact raw body bytes with a 300s replay window).
+- **Offline `morluto/rea` + Ghidra Evidence bridge:** [`examples/rea-ghidra/README.md`](examples/rea-ghidra/README.md) (Python 3 stdlib-only converter generating strict `policies.json` and `lures.json` drafts outside `dm/`).
 - **Fail2ban & CrowdSec parsers:** [`examples/integrations/README.md`](examples/integrations/README.md) (explicitly respects the privacy boundary: `dm` `stdout` logs daily-rotating `ip_hash` pseudonyms only, so IP-banning filters consume webhook relay logs carrying raw client IPs).
 
 ### 10. Run Tests, Benchmarks, and End-to-End Verification
