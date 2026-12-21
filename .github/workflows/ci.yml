@@ -25,3 +25,6 @@ jobs:
       - name: Validate docker-compose.yml
         working-directory: .
         run: DECOY_SECRET="$(openssl rand -hex 32)" EDGE_KEY="$(openssl rand -hex 32)" docker compose --profile demo config --quiet
+      - name: Validate Python example scripts
+        working-directory: .
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m py_compile examples/webhooks/relay.py examples/benchmark/run_agent_eval.py
