@@ -1,0 +1,26 @@
+# Go build artifacts and local files
+dm/dm
+*.log
+*.tmp
+.DS_Store
+.env
+.env.*
+!.env.example
+
+# Build outputs
+node_modules/
+build/
+dist/
+coverage/
+
+# Local workspace template and internal notes (kept on disk, excluded from Git)
+src/
+public/
+index.html
+metadata.json
+package.json
+bun.lock
+tsconfig.json
+vite.config.ts
+.ai-architect/
+docs/

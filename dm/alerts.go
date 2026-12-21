@@ -1,0 +1,171 @@
+package main
+
+import (
+	"bytes"
+	"container/list"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"sync"
+	"time"
+)
+
+const (
+	window     = time.Minute
+	maxEntries = 10000
+	maxPerMin  = 60 // global webhook rate cap
+)
+
+type alert struct {
+	Event  string `json:"event"`
+	Lure   string `json:"lure"`
+	Canary string `json:"canary_id"`
+	IP     string `json:"ip"`
+	Count  int    `json:"count"`
+}
+
+type entry struct {
+	a     alert
+	start time.Time
+	extra int
+}
+
+type aggregator struct {
+	mu             sync.Mutex
+	lru            *list.List
+	byKey          map[string]*list.Element
+	out            chan alert
+	budget         int
+	reset          time.Time
+	log            *slog.Logger
+	dropReset      time.Time
+	dropLogged     bool
+	droppedAlerts  int
+	droppedCount   int
+	lastDropCanary string
+}
+
+func newAggregator() *aggregator {
+	return &aggregator{lru: list.New(), byKey: map[string]*list.Element{}, out: make(chan alert, 256)}
+}
+
+func (g *aggregator) logger() *slog.Logger {
+	if g.log != nil {
+		return g.log
+	}
+	return slog.Default()
+}
+
+// flushDrops emits one summary line for suppressed drop logs in the finished window.
+func (g *aggregator) flushDrops(now time.Time) {
+	if g.droppedAlerts > 0 {
+		g.logger().Warn("alert_dropped",
+			"canary_id", g.lastDropCanary,
+			"count", g.droppedCount,
+			"dropped_alerts", g.droppedAlerts,
+		)
+	}
+	g.dropReset = now
+	g.dropLogged = false
+	g.droppedAlerts = 0
+	g.droppedCount = 0
+	g.lastDropCanary = ""
+}
+
+// recordDrop logs the first dropped alert per window and aggregates the rest.
+func (g *aggregator) recordDrop(a alert, now time.Time) {
+	if g.dropReset.IsZero() {
+		g.dropReset = now
+	} else if now.Sub(g.dropReset) >= window {
+		g.flushDrops(now)
+	}
+	if !g.dropLogged {
+		g.logger().Warn("alert_dropped", "canary_id", a.Canary, "count", a.Count)
+		g.dropLogged = true
+		return
+	}
+	g.droppedAlerts++
+	g.droppedCount += a.Count
+	g.lastDropCanary = a.Canary
+}
+
+// emit assumes mu is held; never blocks on network.
+func (g *aggregator) emit(a alert, now time.Time) {
+	if now.Sub(g.reset) >= time.Minute {
+		g.reset, g.budget = now, maxPerMin
+	}
+	if g.budget > 0 {
+		select {
+		case g.out <- a:
+			g.budget--
+			return
+		default:
+		}
+	}
+	g.recordDrop(a, now)
+}
+
+func (g *aggregator) remove(el *list.Element, now time.Time) {
+	e := g.lru.Remove(el).(*entry)
+	delete(g.byKey, e.a.Canary+"|"+e.a.IP)
+	if e.extra > 0 {
+		s := e.a
+		s.Event, s.Count = "canary_replay_summary", e.extra
+		g.emit(s, now)
+	}
+}
+
+// add alerts immediately on first use and counts repeats.
+func (g *aggregator) add(a alert, now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	key := a.Canary + "|" + a.IP
+	if el, ok := g.byKey[key]; ok {
+		if now.Sub(el.Value.(*entry).start) < window {
+			el.Value.(*entry).extra++
+			g.lru.MoveToFront(el)
+			return
+		}
+		g.remove(el, now)
+	}
+	if g.lru.Len() >= maxEntries {
+		g.remove(g.lru.Back(), now)
+	}
+	a.Count = 1
+	g.byKey[key] = g.lru.PushFront(&entry{a: a, start: now})
+	g.emit(a, now)
+}
+
+func (g *aggregator) flush(now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for el := g.lru.Front(); el != nil; {
+		next := el.Next()
+		if now.Sub(el.Value.(*entry).start) >= window {
+			g.remove(el, now)
+		}
+		el = next
+	}
+	if !g.dropReset.IsZero() && now.Sub(g.dropReset) >= window {
+		g.flushDrops(now)
+	}
+}
+
+func (g *aggregator) deliver(url string) {
+	client := &http.Client{Timeout: 3 * time.Second}
+	for a := range g.out {
+		if url == "" {
+			continue
+		}
+		body, _ := json.Marshal(a)
+		res, err := client.Post(url, "application/json", bytes.NewReader(body))
+		if err != nil {
+			slog.Error("webhook_failed", "canary_id", a.Canary)
+			continue
+		}
+		res.Body.Close()
+		if res.StatusCode >= 300 {
+			slog.Error("webhook_failed", "status", res.StatusCode)
+		}
+	}
+}
