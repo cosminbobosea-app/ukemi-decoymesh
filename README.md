@@ -78,9 +78,9 @@ Measured locally with deterministic Go HTTP agent simulators (`go test -v -run T
 | Mode | Agent | Steps | Server Bytes | Est. Tokens (bytes/4) | Server CPU (ms) | Alloc (KiB / count) | Est. Tokens / Byte | Est. Tokens / CPU ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | baseline (devnull) | naive | 1 | 105 | 26 | 0.282 | 28.7 / 215 | 0.2476 | 92 |
-| labyrinth (step 5) | naive | 21 | 405777 | 101444 | 7.838 | 2479.0 / 37419 | 0.2500 | 12943 |
+| labyrinth (step 21) | naive | 21 | 405777 | 101444 | 7.838 | 2479.0 / 37419 | 0.2500 | 12943 |
 | baseline (devnull) | cautious | 1 | 105 | 26 | 0.053 | 18.6 / 151 | 0.2476 | 491 |
-| labyrinth (step 5) | cautious | 2 | 41703 | 10425 | 0.730 | 252.3 / 3864 | 0.2500 | 14281 |
+| labyrinth (step 2) | cautious | 2 | 41703 | 10425 | 0.730 | 252.3 / 3864 | 0.2500 | 14281 |
 
 *Note: `est_tokens` is a theoretical estimate (`server_bytes / 4`), not a measurement from an LLM provider. Real agents may truncate, filter, or abandon earlier.*
 
