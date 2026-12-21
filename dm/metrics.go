@@ -45,8 +45,15 @@ type metrics struct {
 	alertsDropped      atomic.Uint64
 	tarpitDelayed      atomic.Uint64
 	tarpitBypassed     atomic.Uint64
+	decideVerdicts     map[string]*atomic.Uint64
+	verifyHits         map[string]*atomic.Uint64
 	version            string
 }
+
+var (
+	decideVerdictLabels = []string{"allow", "deceive", "deny", "step_up"}
+	verifyHitLabels     = []string{"expired", "invalid", "valid"}
+)
 
 func newMetrics(cl compiledLures, ver string) *metrics {
 	seen := map[string]struct{}{"mesh-api": {}, "custom": {}}
@@ -61,16 +68,24 @@ func newMetrics(cl compiledLures, ver string) *metrics {
 	}
 	sort.Strings(lures)
 	m := &metrics{
-		lures:   lures,
-		hits:    make(map[string]*atomic.Uint64, len(lures)),
-		replays: make(map[string]*atomic.Uint64, len(lures)),
-		expired: make(map[string]*atomic.Uint64, len(lures)),
-		version: ver,
+		lures:          lures,
+		hits:           make(map[string]*atomic.Uint64, len(lures)),
+		replays:        make(map[string]*atomic.Uint64, len(lures)),
+		expired:        make(map[string]*atomic.Uint64, len(lures)),
+		decideVerdicts: make(map[string]*atomic.Uint64, len(decideVerdictLabels)),
+		verifyHits:     make(map[string]*atomic.Uint64, len(verifyHitLabels)),
+		version:        ver,
 	}
 	for _, name := range lures {
 		m.hits[name] = &atomic.Uint64{}
 		m.replays[name] = &atomic.Uint64{}
 		m.expired[name] = &atomic.Uint64{}
+	}
+	for _, v := range decideVerdictLabels {
+		m.decideVerdicts[v] = &atomic.Uint64{}
+	}
+	for _, r := range verifyHitLabels {
+		m.verifyHits[r] = &atomic.Uint64{}
 	}
 	return m
 }
@@ -143,6 +158,22 @@ func (m *metrics) incTarpitBypassed() {
 	}
 }
 
+func (m *metrics) incDecideVerdict(verdict string) {
+	if m != nil {
+		if c, ok := m.decideVerdicts[verdict]; ok {
+			c.Add(1)
+		}
+	}
+}
+
+func (m *metrics) incVerifyTokenHit(result string) {
+	if m != nil {
+		if c, ok := m.verifyHits[result]; ok {
+			c.Add(1)
+		}
+	}
+}
+
 func escapePromLabel(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)
@@ -153,6 +184,13 @@ func writeLureSeries(b *strings.Builder, name, help string, lures []string, src 
 	fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s counter\n", name, help, name)
 	for _, lure := range lures {
 		fmt.Fprintf(b, "%s{lure=\"%s\"} %d\n", name, escapePromLabel(lure), src[lure].Load())
+	}
+}
+
+func writeLabelSeries(b *strings.Builder, name, help, label string, keys []string, src map[string]*atomic.Uint64) {
+	fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s counter\n", name, help, name)
+	for _, k := range keys {
+		fmt.Fprintf(b, "%s{%s=\"%s\"} %d\n", name, label, escapePromLabel(k), src[k].Load())
 	}
 }
 
@@ -172,6 +210,8 @@ func (m *metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "# HELP decoymesh_alerts_dropped_total Total webhook alerts dropped by rate cap or queue limit.\n# TYPE decoymesh_alerts_dropped_total counter\ndecoymesh_alerts_dropped_total %d\n", m.alertsDropped.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_tarpit_delayed_total Total verified canary replays delayed by the bounded micro-tarpit.\n# TYPE decoymesh_tarpit_delayed_total counter\ndecoymesh_tarpit_delayed_total %d\n", m.tarpitDelayed.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_tarpit_bypassed_total Total verified canary replays that bypassed the tarpit when concurrency cap was saturated.\n# TYPE decoymesh_tarpit_bypassed_total counter\ndecoymesh_tarpit_bypassed_total %d\n", m.tarpitBypassed.Load())
+	writeLabelSeries(&b, "decoymesh_decide_verdicts_total", "Total /internal/decide verdicts returned.", "verdict", decideVerdictLabels, m.decideVerdicts)
+	writeLabelSeries(&b, "decoymesh_verify_token_hits_total", "Total /internal/verify-token checks by result.", "result", verifyHitLabels, m.verifyHits)
 	fmt.Fprintf(&b, "# HELP decoymesh_info Static build metadata for DecoyMesh.\n# TYPE decoymesh_info gauge\ndecoymesh_info{version=\"%s\"} 1\n", escapePromLabel(m.version))
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)

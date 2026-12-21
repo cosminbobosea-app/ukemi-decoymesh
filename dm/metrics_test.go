@@ -51,6 +51,10 @@ func TestMetricsBoundedCardinalityEscapingAndHTTP(t *testing.T) {
 				m.incLabyrinthBudgetExhausted()
 				m.incAlertSent()
 				m.incAlertDropped()
+				m.incDecideVerdict("allow")
+				m.incDecideVerdict("unknown-verdict")
+				m.incVerifyTokenHit("valid")
+				m.incVerifyTokenHit("unknown-result")
 			}
 		}()
 	}
@@ -93,14 +97,20 @@ func TestMetricsBoundedCardinalityEscapingAndHTTP(t *testing.T) {
 		`decoymesh_labyrinth_budget_exhausted_total 200`,
 		`decoymesh_alerts_sent_total 200`,
 		`decoymesh_alerts_dropped_total 200`,
+		`decoymesh_decide_verdicts_total{verdict="allow"} 200`,
+		`decoymesh_decide_verdicts_total{verdict="deny"} 0`,
+		`decoymesh_verify_token_hits_total{result="valid"} 200`,
+		`decoymesh_verify_token_hits_total{result="invalid"} 0`,
 		`decoymesh_info{version="v1.6.0-rc\"1\\test\nline"} 1`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("GET /metrics missing %q\n%s", want, body)
 		}
 	}
-	if strings.Contains(body, "unregistered-attacker-path") {
-		t.Fatalf("unbounded label leaked into /metrics:\n%s", body)
+	for _, bad := range []string{"unregistered-attacker-path", "unknown-verdict", "unknown-result"} {
+		if strings.Contains(body, bad) {
+			t.Fatalf("unbounded label leaked into /metrics:\n%s", body)
+		}
 	}
 }
 

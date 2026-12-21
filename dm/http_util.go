@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -90,6 +92,52 @@ func extractRightmostIP(xff string) string {
 		return ip.String()
 	}
 	return ""
+}
+
+func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		http.Error(w, "invalid json", http.StatusBadRequest)
+		return false
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		http.Error(w, "unexpected trailing data", http.StatusBadRequest)
+		return false
+	}
+	return true
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+type verifyTokenRequest struct {
+	Token string `json:"token"`
+	IP    string `json:"ip"`
+	Path  string `json:"path"`
+}
+
+type decideRequest struct {
+	IP      string            `json:"ip"`
+	Method  string            `json:"method"`
+	Path    string            `json:"path"`
+	Headers map[string]string `json:"headers"`
+}
+
+type decideResponse struct {
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason"`
+	Source  string `json:"source,omitempty"`
+	Audit   string `json:"audit,omitempty"`
+}
+
+type resetBreachRequest struct {
+	Source string `json:"source"`
+	All    bool   `json:"all"`
 }
 
 // serveGraceful runs HTTP servers and periodic flushers until ctx is canceled or a serve error occurs.

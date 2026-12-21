@@ -34,6 +34,7 @@ type server struct {
 	lures       compiledLures
 	metrics     *metrics
 	tarpit      *replayTarpit
+	decide      *decisionEngine
 }
 
 func (s server) activeLures() compiledLures {
@@ -78,6 +79,9 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if handleHealthz(w, r) {
 		return
 	}
+	if s.handleInternal(w, r) {
+		return
+	}
 	cl := s.activeLures()
 	now, ip, p := time.Now(), s.clientIP(r), effectivePrefix(s.keys.prefix(), cl.evasion.routePrefix)
 	routeKey := r.Method + " " + r.URL.Path
@@ -110,7 +114,9 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		originName := s.lureName(origin)
 		s.metrics.incCanaryReplay(originName)
 		slog.Warn("canary_replay", "lure", originName, "canary_id", id, "ip_hash", ipHash)
-		s.alerts.add(alert{Event: "canary_replay", Lure: originName, Canary: id, IP: ip, priority: cl.isSeededCode(origin)}, now)
+		isSeeded := cl.isSeededCode(origin)
+		s.decide.recordReplay(ip, originName, isSeeded, now)
+		s.alerts.add(alert{Event: "canary_replay", Lure: originName, Canary: id, IP: ip, priority: isSeeded}, now)
 		s.tarpit.wait(r.Context(), id, r.URL.Path)
 		if r.Context().Err() != nil {
 			return
@@ -229,8 +235,8 @@ func main() {
 	g.metrics, l.metrics = m, m
 	deliverDone := make(chan struct{})
 	go func() { g.deliver(os.Getenv("WEBHOOK_URL")); close(deliverDone) }()
-	tp := newReplayTarpit(cfg.EffectiveReplayDelayMS(), m)
-	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, alerts: g, hits: h, lab: l, lures: cl, metrics: m, tarpit: tp}
+	tp, d := newReplayTarpit(cfg.EffectiveReplayDelayMS(), m), mustInitDecisionEngine(m)
+	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, alerts: g, hits: h, lab: l, lures: cl, metrics: m, tarpit: tp, decide: d}
 	s := &http.Server{
 		Addr: addr, Handler: http.MaxBytesHandler(srv, 4<<10),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,
