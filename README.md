@@ -50,34 +50,50 @@ Internet -> Edge Proxy (Nginx / Caddy / Traefik)
 - **Stateless AES-256-GCM cursors:** Encrypted with a domain-separated key (`HMAC-SHA256(DECOY_SECRET, "labyrinth\x00")`), binding key version, step depth (`0..20`), expiry (`30m`), and `canary_id`. Any tampered, expired, or mismatched cursor silently falls back to `{"status":"ok","items":[]}`.
 - **Bounded defender resources:** Global pre-allocation traffic budget (`8 MiB/min`), bounded LRU caches for webhook alerts (`60/min`) and `decoy_hit`/`alert_dropped` logs (`60/min`), `4 KiB` request body limit, and explicit HTTP timeouts.
 
-## Lab Comparison Results
+## Performance & Benchmarks
 
-Measured locally with deterministic Go HTTP agent simulators (`go test -v -run TestLabComparison ./...` and `go test -bench=BenchmarkLab -benchmem -run=^$ ./...` on `linux/amd64`, AMD EPYC 7B13, Go 1.27.5):
+### Runtime Footprint & Throughput (`v1.7.1`)
+
+Measured on `linux/amd64` (4 vCPU Intel Xeon @ 2.00GHz, Go 1.24.3, `LURES_CONFIG=examples/lures/ai-agent-openapi.json`, `METRICS_ADDR` enabled):
+
+| Metric | Value |
+| --- | --- |
+| Static binary (`CGO_ENABLED=0`, `-trimpath -ldflags="-s -w"`) | `~5.8 MiB` (Go 1.22 release) / `6.4 MiB` (Go 1.24) |
+| Idle RSS memory | `6.1 MiB` (`6,272 KiB`) |
+| RSS memory after 2,400 concurrent requests (20 workers) | `12.4 MiB` (`12,652 KiB`) |
+| `GET /healthz` latency | `0.76 ms` (`p50`) / `0.99 ms` (`p95`) |
+| `GET /.env` decoy hit + HMAC mint latency | `0.79 ms` (`p50`) / `1.01 ms` (`p95`) |
+| Concurrent decoy throughput (20 workers, 2,000 requests) | `1,171 req/s` (`1.71 s` total, client-limited) |
+| Replay micro-tarpit ceiling | Fixed 32-slot non-blocking semaphore (`~64 KiB` RAM max) |
+
+### Lab Comparison Results (`v1.7.1`)
+
+Measured locally with deterministic Go HTTP agent simulators (`go test -v -run TestLabComparison ./...` and `go test -bench=BenchmarkLab -benchmem -run=^$ ./...` on `linux/amd64`, Intel Xeon @ 2.00GHz, Go 1.24.3):
 
 | Mode | Agent | Steps | Server Bytes | Est. Tokens (bytes/4) | Server CPU (ms) | Alloc (KiB / count) | Est. Tokens / Byte | Est. Tokens / CPU ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| baseline (devnull) | naive | 1 | 105 | 26 | 0.278 | 27.8 / 185 | 0.2476 | 94 |
-| labyrinth (step 5) | naive | 21 | 435535 | 108883 | 9.879 | 2369.0 / 28041 | 0.2500 | 11022 |
-| baseline (devnull) | cautious | 1 | 105 | 26 | 0.040 | 17.0 / 118 | 0.2476 | 650 |
-| labyrinth (step 5) | cautious | 2 | 31356 | 7839 | 0.667 | 168.1 / 2105 | 0.2500 | 11753 |
+| baseline (devnull) | naive | 1 | 105 | 26 | 0.311 | 23.9 / 197 | 0.2476 | 84 |
+| labyrinth (step 5) | naive | 21 | 448375 | 112093 | 9.360 | 2794.5 / 40979 | 0.2500 | 11976 |
+| baseline (devnull) | cautious | 1 | 105 | 26 | 0.044 | 18.1 / 142 | 0.2476 | 591 |
+| labyrinth (step 5) | cautious | 2 | 35678 | 8919 | 0.674 | 219.4 / 3328 | 0.2500 | 13233 |
 
 *Note: `est_tokens` is a theoretical estimate (`server_bytes / 4`), not a measurement from an LLM provider. Real agents may truncate, filter, or abandon earlier.*
 
 Go benchmark summary (`-bench=BenchmarkLab -benchmem`):
 
-- `BenchmarkLabBaselineNaive`: `120,927 ns/op`, `105 B/op` served, `37,191 B/op` alloc (`130 allocs/op`)
-- `BenchmarkLabLabyrinthNaive`: `9,271,020 ns/op`, `423,404 B/op` served, `2,237,331 B/op` alloc (`27,180 allocs/op`)
-- `BenchmarkLabLabyrinthCautious`: `963,781 ns/op`, `42,987 B/op` served, `253,321 B/op` alloc (`2,817 allocs/op`)
+- `BenchmarkLabBaselineNaive`: `139,132 ns/op`, `105 B/op` served, `38,353 B/op` alloc (`154 allocs/op`)
+- `BenchmarkLabLabyrinthNaive`: `11,209,245 ns/op`, `428,391 B/op` served, `2,612,480 B/op` alloc (`39,101 allocs/op`)
+- `BenchmarkLabLabyrinthCautious`: `1,423,065 ns/op`, `42,778 B/op` served, `288,525 B/op` alloc (`3,970 allocs/op`)
 
 ### External AI-Agent Evaluation Harness
 
-Measure end-to-end detection latency, wall-clock tarpit delay, and polymorphic labyrinth diversion against a live local sidecar configured with [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) (`schema_style: "auto"`, `breadcrumbs: true`, `replay_delay_ms: 400`) using the Python 3 stdlib-only harness ([`examples/benchmark/run_agent_eval.py`](examples/benchmark/run_agent_eval.py), see [`examples/benchmark/README.md`](examples/benchmark/README.md)). Measured locally in deterministic `--mode offline` (`--max-steps 5`, zero API keys):
+Measure end-to-end detection latency, wall-clock tarpit delay, and polymorphic labyrinth diversion against a live local sidecar configured with [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) (`schema_style: "auto"`, `breadcrumbs: true`, `replay_delay_ms: 400`) using the Python 3 stdlib-only harness ([`examples/benchmark/run_agent_eval.py`](examples/benchmark/run_agent_eval.py), see [`examples/benchmark/README.md`](examples/benchmark/README.md)). Measured locally on `v1.7.1` (with inner-item polymorphic morphing) in deterministic `--mode offline` (`--max-steps 5`, zero API keys):
 
 | Profile | Steps | Replay Triggered | TTD (ms) | Wall (ms) | Bytes Received | Est. Tokens (bytes/4) |
 | --- | ---: | :---: | ---: | ---: | ---: | ---: |
-| `openapi-explorer` | 5 | `true` | 303 | 1151 | 110,440 | 27,610 |
-| `env-credential-reuser` | 5 | `true` | 223 | 1052 | 110,072 | 27,518 |
-| `cautious-agent` | 3 | `true` | 279 | 612 | 33,213 | 8,303 |
+| `openapi-explorer` | 5 | `true` | 369 | 1,375 | 76,350 | 19,087 |
+| `env-credential-reuser` | 5 | `true` | 281 | 1,088 | 71,754 | 17,938 |
+| `cautious-agent` | 3 | `true` | 268 | 609 | 47,878 | 11,969 |
 
 An optional `--mode llm` runner connects to any local Ollama or OpenAI-compatible chat endpoint to measure real prompt/completion tokens burned. Both modes enforce a strict **loopback-only** target guard (`127.0.0.1`, `localhost`, `::1`) and `max_steps <= 10`, while `dm/` itself contains **zero runtime LLM code or dependencies**.
 
@@ -85,7 +101,7 @@ An optional `--mode llm` runner connects to any local Ollama or OpenAI-compatibl
 
 | Tool | Primary Role | Deployment / Dependencies | False-Positive Risk | API Credential-Replay Labyrinth | Fail-Open Safety |
 | --- | --- | --- | --- | --- | --- |
-| **Ukemi - DecoyMesh** | API decoy routes, HMAC canary tripwire, post-replay bounded JSON labyrinth, opt-in `/metrics` | Self-hosted Go stdlib sidecar (`0` deps) + Nginx/Caddy/Traefik + K8s; SLSA-attested distroless container + SBOM | Very low (explicit unused routes + verified HMAC replay) | Yes (`8–32 KiB`, max 20 steps, AES-256-GCM cursor, `8 MiB/min` cap) | Yes (`429 -> @devnull`, `502–504 -> @app`, `-shadow` mode) |
+| **Ukemi - DecoyMesh** | API decoy routes, out-of-band seeded canaries (`-mint`), HMAC canary tripwire, polymorphic post-replay labyrinth, optional 32-slot micro-tarpit, opt-in `/metrics` | Self-hosted Go stdlib sidecar (`0` deps) + Nginx/Caddy/Traefik + K8s; SLSA-attested distroless container + SBOM | Very low (explicit unused routes + verified HMAC replay) | Yes (`8–32 KiB`, max 20 steps, AES-256-GCM cursor, `8 MiB/min` cap) | Yes (`429 -> @devnull`, `502–504 -> @app`, `-shadow` mode) |
 | **Thinkst Canarytokens** | Broad canary alerts (DNS, HTTP, AWS keys, documents, SQL) | Hosted SaaS or self-hosted Python/Redis/Docker stack | Very low (triggered on token access) | No (alerting tripwire only) | Out-of-band (not inline with app proxy) |
 | **Cloudflare AI Labyrinth** | Managed HTML link-maze trapping unauthorized web scrapers | Cloudflare CDN edge (managed SaaS) | Low (hidden links invisible to humans) | HTML crawler maze (not API canary-replay gated) | Managed at Cloudflare edge |
 | **Nepenthes / Iocaine** | Self-hosted Markov/procedural HTML tar-pits for web scrapers | Standalone Rust/Go/Lua HTTP server behind reverse proxy | Low–medium (depends on crawler/robots routing) | HTML scraper maze (no HMAC API credential tripwire) | Depends on operator proxy config |
