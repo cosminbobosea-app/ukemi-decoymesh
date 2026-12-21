@@ -1,0 +1,63 @@
+name: Bug Report
+description: Report a bug, regression, or unexpected behavior in Ukemi - DecoyMesh.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do **not** report security vulnerabilities in public issues. Use [SECURITY.md](https://github.com/cosminbobosea-app/ukemi-decoymesh/blob/main/SECURITY.md) for private reporting.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: A clear and concise description of what went wrong.
+      placeholder: Describe the bug and its impact.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Exact commands, flags, or HTTP requests needed to reproduce the issue.
+      placeholder: |
+        1. Run `./dm ...` with ...
+        2. Send request `curl ...`
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What you expected to happen and what actually happened.
+      placeholder: |
+        Expected:
+        Actual:
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the versions of DecoyMesh, Go/Docker/Nginx, and your operating system.
+      value: |
+        - `dm -version`:
+        - Go / Docker version:
+        - Nginx version:
+        - OS & architecture:
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs_and_config
+    attributes:
+      label: Relevant Logs and Configuration
+      description: Paste relevant JSON logs, Nginx snippets, or `lures.json` excerpts. REDACT all values of `DECOY_SECRET`, `DECOY_SECRET_PREVIOUS`, `EDGE_KEY`, `EDGE_KEY_PREVIOUS`, and `WEBHOOK_URL` before submitting.
+      render: text
+    validations:
+      required: false

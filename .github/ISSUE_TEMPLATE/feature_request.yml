@@ -1,0 +1,33 @@
+name: Feature Request
+description: Propose a defensive feature, integration example, or improvement for Ukemi - DecoyMesh.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Use Case
+      description: Describe the operational problem or workflow gap this feature addresses.
+      placeholder: What problem are you trying to solve, and why does the current behavior fall short?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the desired behavior, CLI flags, environment variables, or configuration schema.
+      placeholder: How should this work while preserving fail-open safety and backward compatibility?
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: scope_check
+    attributes:
+      label: Defensive-Scope & Zero-Dependencies Check
+      description: Confirm this proposal aligns with Ukemi - DecoyMesh core invariants.
+      options:
+        - label: This proposal requires zero external Go dependencies (Go standard library only; no `require` lines in `dm/go.mod`).
+          required: true
+        - label: This proposal stays strictly within defensive scope (no offensive actions against attacker infrastructure, no runtime LLM, no Proof-of-Work, no prompt injection, and no modification of real application routes).
+          required: true
