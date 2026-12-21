@@ -1,0 +1,10 @@
+# Fail2ban jail for confirmed Ukemi - DecoyMesh canary_replay events.
+# Triggers on the very first verified HMAC canary replay (maxretry = 1).
+
+[decoymesh-webhook]
+enabled = true
+filter = decoymesh-webhook
+logpath = /var/log/decoymesh/alerts.json
+maxretry = 1
+findtime = 600
+bantime = 86400

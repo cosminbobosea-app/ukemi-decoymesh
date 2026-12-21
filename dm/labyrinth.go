@@ -64,6 +64,7 @@ type labyrinth struct {
 	budget   *trafficBudget
 	depthCap uint8
 	vocab    labyrinthVocab
+	metrics  *metrics
 }
 
 func newLabyrinth(keys keyring) *labyrinth {
@@ -178,6 +179,7 @@ func (l *labyrinth) respond(prefix, path, canaryID string, q url.Values, now tim
 	}
 	// Pre-check global traffic budget before allocating or serializing node payloads.
 	if !l.budget.hasRoom(minLabyrinthBytes, now) {
+		l.metrics.incLabyrinthBudgetExhausted()
 		return devnullBody
 	}
 	seed := nodeSeed(canaryID, depth, path)
@@ -221,8 +223,13 @@ func (l *labyrinth) respond(prefix, path, canaryID string, q url.Values, now tim
 		}
 	}
 	out = append(out, '\n')
-	if len(out) < minLabyrinthBytes || len(out) > maxLabyrinthBytes || !l.budget.consume(len(out), now) {
+	if len(out) < minLabyrinthBytes || len(out) > maxLabyrinthBytes {
 		return devnullBody
 	}
+	if !l.budget.consume(len(out), now) {
+		l.metrics.incLabyrinthBudgetExhausted()
+		return devnullBody
+	}
+	l.metrics.incLabyrinthPage(len(out))
 	return out
 }

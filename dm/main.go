@@ -29,6 +29,7 @@ type server struct {
 	hits        *hitAggregator
 	lab         *labyrinth
 	lures       compiledLures
+	metrics     *metrics
 }
 
 func (s server) activeLures() compiledLures {
@@ -85,16 +86,20 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	v, origin, id := s.keys.check(tok, now)
 	ipHash := s.keys.ipHash(ip, now)
+	s.metrics.incHit(lureName)
 	if s.hits != nil {
 		s.hits.record(lureName, r.URL.Path, ipHash, now)
 	} else {
 		slog.Info("decoy_hit", "lure", lureName, "path", r.URL.Path, "ip_hash", ipHash)
 	}
 	if v == expired {
-		slog.Info("canary_expired", "lure", s.lureName(origin), "canary_id", id)
+		originName := s.lureName(origin)
+		s.metrics.incCanaryExpired(originName)
+		slog.Info("canary_expired", "lure", originName, "canary_id", id)
 	}
 	if v == valid { // do not mint a new key on replay
 		originName := s.lureName(origin)
+		s.metrics.incCanaryReplay(originName)
 		slog.Warn("canary_replay", "lure", originName, "canary_id", id, "ip_hash", ipHash)
 		s.alerts.add(alert{Event: "canary_replay", Lure: originName, Canary: id, IP: ip}, now)
 		w.Header().Set("Content-Type", "application/json")
@@ -204,7 +209,17 @@ func main() {
 		addr = "127.0.0.1:8080"
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	cl := compileLures(cfg)
+	var m *metrics
+	if metricsAddr := os.Getenv("METRICS_ADDR"); metricsAddr != "" {
+		if err := validateMetricsAddr(metricsAddr, os.Getenv("METRICS_ALLOW_NON_LOOPBACK") == "1"); err != nil {
+			log.Fatal(err)
+		}
+		m = newMetrics(cl, version)
+		go func() { log.Fatal(newMetricsServer(metricsAddr, m).ListenAndServe()) }()
+	}
 	g, h, l := newAggregator(), newHitAggregator(nil), newLabyrinthWithConfig(keys, cfg.EffectiveDepthCap(), cfg.EffectiveLabyrinth())
+	g.metrics, l.metrics = m, m
 	go g.deliver(os.Getenv("WEBHOOK_URL"))
 	go func() {
 		for now := range time.Tick(5 * time.Second) {
@@ -212,7 +227,7 @@ func main() {
 			h.flush(now)
 		}
 	}()
-	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, alerts: g, hits: h, lab: l, lures: compileLures(cfg)}
+	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, alerts: g, hits: h, lab: l, lures: cl, metrics: m}
 	s := &http.Server{
 		Addr: addr, Handler: http.MaxBytesHandler(srv, 4<<10),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,

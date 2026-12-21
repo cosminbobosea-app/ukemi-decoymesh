@@ -1,0 +1,175 @@
+package main
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// validateMetricsAddr enforces loopback-only binding unless explicitly overridden.
+func validateMetricsAddr(addr string, allowNonLoopback bool) error {
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid METRICS_ADDR %q: %w", addr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("invalid METRICS_ADDR port %q", portStr)
+	}
+	if allowNonLoopback {
+		return nil
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return nil
+	}
+	return fmt.Errorf("METRICS_ADDR host %q must be loopback (set METRICS_ALLOW_NON_LOOPBACK=1 to override)", host)
+}
+
+type metrics struct {
+	lures              []string
+	hits               map[string]*atomic.Uint64
+	replays            map[string]*atomic.Uint64
+	expired            map[string]*atomic.Uint64
+	labPages           atomic.Uint64
+	labBytes           atomic.Uint64
+	labBudgetExhausted atomic.Uint64
+	alertsSent         atomic.Uint64
+	alertsDropped      atomic.Uint64
+	version            string
+}
+
+func newMetrics(cl compiledLures, ver string) *metrics {
+	seen := map[string]struct{}{"mesh-api": {}, "custom": {}}
+	for _, name := range cl.names {
+		if name != "" {
+			seen[name] = struct{}{}
+		}
+	}
+	lures := make([]string, 0, len(seen))
+	for name := range seen {
+		lures = append(lures, name)
+	}
+	sort.Strings(lures)
+	m := &metrics{
+		lures:   lures,
+		hits:    make(map[string]*atomic.Uint64, len(lures)),
+		replays: make(map[string]*atomic.Uint64, len(lures)),
+		expired: make(map[string]*atomic.Uint64, len(lures)),
+		version: ver,
+	}
+	for _, name := range lures {
+		m.hits[name] = &atomic.Uint64{}
+		m.replays[name] = &atomic.Uint64{}
+		m.expired[name] = &atomic.Uint64{}
+	}
+	return m
+}
+
+func incLureCounter(dst map[string]*atomic.Uint64, lure string) {
+	if c, ok := dst[lure]; ok {
+		c.Add(1)
+		return
+	}
+	if c, ok := dst["custom"]; ok {
+		c.Add(1)
+	}
+}
+
+func (m *metrics) incHit(lure string) {
+	if m != nil {
+		incLureCounter(m.hits, lure)
+	}
+}
+
+func (m *metrics) incCanaryReplay(lure string) {
+	if m != nil {
+		incLureCounter(m.replays, lure)
+	}
+}
+
+func (m *metrics) incCanaryExpired(lure string) {
+	if m != nil {
+		incLureCounter(m.expired, lure)
+	}
+}
+
+func (m *metrics) incLabyrinthPage(n int) {
+	if m == nil {
+		return
+	}
+	m.labPages.Add(1)
+	if n > 0 {
+		m.labBytes.Add(uint64(n))
+	}
+}
+
+func (m *metrics) incLabyrinthBudgetExhausted() {
+	if m != nil {
+		m.labBudgetExhausted.Add(1)
+	}
+}
+
+func (m *metrics) incAlertSent() {
+	if m != nil {
+		m.alertsSent.Add(1)
+	}
+}
+
+func (m *metrics) incAlertDropped() {
+	if m != nil {
+		m.alertsDropped.Add(1)
+	}
+}
+
+func escapePromLabel(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	return strings.ReplaceAll(s, "\n", `\n`)
+}
+
+func writeLureSeries(b *strings.Builder, name, help string, lures []string, src map[string]*atomic.Uint64) {
+	fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s counter\n", name, help, name)
+	for _, lure := range lures {
+		fmt.Fprintf(b, "%s{lure=\"%s\"} %d\n", name, escapePromLabel(lure), src[lure].Load())
+	}
+}
+
+func (m *metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/metrics" || r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	var b strings.Builder
+	writeLureSeries(&b, "decoymesh_hits_total", "Total decoy route requests handled.", m.lures, m.hits)
+	writeLureSeries(&b, "decoymesh_canary_replays_total", "Total verified HMAC canary replays.", m.lures, m.replays)
+	writeLureSeries(&b, "decoymesh_canary_expired_total", "Total expired HMAC canary tokens observed.", m.lures, m.expired)
+	fmt.Fprintf(&b, "# HELP decoymesh_labyrinth_pages_total Total labyrinth pages served.\n# TYPE decoymesh_labyrinth_pages_total counter\ndecoymesh_labyrinth_pages_total %d\n", m.labPages.Load())
+	fmt.Fprintf(&b, "# HELP decoymesh_labyrinth_bytes_total Total labyrinth response bytes served.\n# TYPE decoymesh_labyrinth_bytes_total counter\ndecoymesh_labyrinth_bytes_total %d\n", m.labBytes.Load())
+	fmt.Fprintf(&b, "# HELP decoymesh_labyrinth_budget_exhausted_total Total labyrinth requests rejected by traffic budget.\n# TYPE decoymesh_labyrinth_budget_exhausted_total counter\ndecoymesh_labyrinth_budget_exhausted_total %d\n", m.labBudgetExhausted.Load())
+	fmt.Fprintf(&b, "# HELP decoymesh_alerts_sent_total Total webhook alerts delivered with HTTP 2xx.\n# TYPE decoymesh_alerts_sent_total counter\ndecoymesh_alerts_sent_total %d\n", m.alertsSent.Load())
+	fmt.Fprintf(&b, "# HELP decoymesh_alerts_dropped_total Total webhook alerts dropped by rate cap or queue limit.\n# TYPE decoymesh_alerts_dropped_total counter\ndecoymesh_alerts_dropped_total %d\n", m.alertsDropped.Load())
+	fmt.Fprintf(&b, "# HELP decoymesh_info Static build metadata for DecoyMesh.\n# TYPE decoymesh_info gauge\ndecoymesh_info{version=\"%s\"} 1\n", escapePromLabel(m.version))
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(b.String()))
+}
+
+func newMetricsServer(addr string, m *metrics) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           m,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       5 * time.Second,
+		WriteTimeout:      5 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    4 << 10,
+	}
+}

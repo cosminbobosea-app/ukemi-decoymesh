@@ -43,6 +43,7 @@ type aggregator struct {
 	droppedAlerts  int
 	droppedCount   int
 	lastDropCanary string
+	metrics        *metrics
 }
 
 func newAggregator() *aggregator {
@@ -74,6 +75,7 @@ func (g *aggregator) flushDrops(now time.Time) {
 
 // recordDrop logs the first dropped alert per window and aggregates the rest.
 func (g *aggregator) recordDrop(a alert, now time.Time) {
+	g.metrics.incAlertDropped()
 	if g.dropReset.IsZero() {
 		g.dropReset = now
 	} else if now.Sub(g.dropReset) >= window {
@@ -166,6 +168,8 @@ func (g *aggregator) deliver(url string) {
 		res.Body.Close()
 		if res.StatusCode >= 300 {
 			slog.Error("webhook_failed", "status", res.StatusCode)
+		} else if res.StatusCode >= 200 {
+			g.metrics.incAlertSent()
 		}
 	}
 }

@@ -1,0 +1,10 @@
+type: trigger
+name: decoymesh/canary-replay
+description: Trigger immediately on a verified Ukemi - DecoyMesh HMAC canary_replay event
+filter: "evt.Meta.log_type == 'decoymesh_webhook' && evt.Parsed.event_type == 'canary_replay'"
+groupby: evt.Meta.source_ip
+blackhole: 15m
+labels:
+  service: decoymesh
+  type: decoy_canary_replay
+  remediation: true

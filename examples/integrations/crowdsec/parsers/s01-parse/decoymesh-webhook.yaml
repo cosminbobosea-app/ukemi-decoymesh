@@ -1,0 +1,21 @@
+name: decoymesh/webhook-logs
+description: Parse Ukemi - DecoyMesh canary_replay JSON alerts from webhook relay logs
+filter: "evt.Parsed.program == 'decoymesh' || evt.Line.Labels.type == 'decoymesh'"
+onsuccess: next_stage
+statics:
+  - parsed: event_type
+    expression: JsonExtract(evt.Line.Raw, "event")
+  - parsed: lure
+    expression: JsonExtract(evt.Line.Raw, "lure")
+  - parsed: canary_id
+    expression: JsonExtract(evt.Line.Raw, "canary_id")
+  - parsed: source_ip
+    expression: JsonExtract(evt.Line.Raw, "ip")
+  - meta: service
+    value: decoymesh
+  - meta: log_type
+    value: decoymesh_webhook
+  - meta: source_ip
+    expression: evt.Parsed.source_ip
+  - target: evt.StrTime
+    expression: JsonExtract(evt.Line.Raw, "ts")
