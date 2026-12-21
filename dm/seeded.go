@@ -63,20 +63,21 @@ func validateSeededSources(sources []string, seenID map[string]struct{}, customL
 	return nil
 }
 
-// registerSeededSources assigns deterministic byte codes for configured seeded sources
-// and pre-registers the built-in default "seeded" source when byte-code capacity allows.
+// registerSeededSources assigns stable top-down byte codes (255, 254, ...) for seeded sources
+// so adding new HTTP lures (4, 5, ...) never shifts existing planted canary codes.
 func registerSeededSources(res *compiledLures, sources []string, nextCode int) {
+	seedCode := 255
 	for _, s := range sources {
-		if nextCode > 255 {
+		if seedCode < nextCode {
 			break
 		}
-		code := byte(nextCode)
-		nextCode++
+		code := byte(seedCode)
+		seedCode--
 		res.names[code] = s
 		res.bySource[s] = code
 	}
-	if _, exists := res.bySource[defaultSeededSource]; !exists && nextCode <= 255 {
-		code := byte(nextCode)
+	if _, exists := res.bySource[defaultSeededSource]; !exists && seedCode >= nextCode {
+		code := byte(seedCode)
 		res.names[code] = defaultSeededSource
 		res.bySource[defaultSeededSource] = code
 	}
@@ -99,7 +100,8 @@ type mintOutput struct {
 
 func mintScheme(h string) string {
 	if h == "localhost" || strings.HasPrefix(h, "localhost:") ||
-		strings.HasPrefix(h, "127.0.0.1") || strings.HasPrefix(h, "[::1]") {
+		h == "127.0.0.1" || strings.HasPrefix(h, "127.0.0.1:") ||
+		h == "[::1]" || strings.HasPrefix(h, "[::1]:") {
 		return "http"
 	}
 	return "https"

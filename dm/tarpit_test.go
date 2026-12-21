@@ -204,3 +204,30 @@ func TestTarpitConcurrencyCap32BypassNoQueueAndMetrics(t *testing.T) {
 		}
 	}
 }
+
+func TestTarpitCanceledClientSkipsLabyrinth(t *testing.T) {
+	cl := compileLures(nil)
+	m := newMetrics(cl, "v1.7.1-test")
+	lab := newLabyrinth(k)
+	lab.metrics = m
+	srv := server{
+		keys: k, edgeKey: "edge-key-edge-key-edge-key-edge-key",
+		alerts: newAggregator(), lab: lab, lures: cl, metrics: m,
+		tarpit: newReplayTarpit(2000, m),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, k.prefix()+"/v1/items", nil).WithContext(ctx)
+	req.RemoteAddr = "127.0.0.1:4455"
+	req.Header.Set("Authorization", "Bearer "+k.mint(1, time.Now()))
+	srv.ServeHTTP(w, req)
+
+	if w.Body.Len() != 0 {
+		t.Fatalf("canceled replay must not write labyrinth body, got %d bytes", w.Body.Len())
+	}
+	if m.labPages.Load() != 0 || lab.budget.used != 0 {
+		t.Fatalf("canceled replay wasted labyrinth resources: pages=%d budget=%d", m.labPages.Load(), lab.budget.used)
+	}
+}

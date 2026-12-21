@@ -112,6 +112,9 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("canary_replay", "lure", originName, "canary_id", id, "ip_hash", ipHash)
 		s.alerts.add(alert{Event: "canary_replay", Lure: originName, Canary: id, IP: ip}, now)
 		s.tarpit.wait(r.Context(), id, r.URL.Path)
+		if r.Context().Err() != nil {
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if s.lab != nil {
 			w.Write(s.lab.respond(p, r.URL.Path, id, r.URL.Query(), now))

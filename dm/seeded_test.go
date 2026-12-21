@@ -133,20 +133,45 @@ func TestRunMintCLIAndHostSanitization(t *testing.T) {
 	if out.Source != "seeded" || len(out.Token) != 32 || out.TTLDays != 30 || out.AuthHeader != "Authorization: Bearer "+out.Token || out.InternalURL != wantLocal {
 		t.Fatalf("unexpected default mintOutput: %+v", out)
 	}
-	if v, code, _ := k.check(out.Token, now); v != valid || code != 4 {
+	if v, code, _ := k.check(out.Token, now); v != valid || code != 255 {
 		t.Fatalf("default seeded token check failed: verdict=%v code=%d", v, code)
 	}
 	if err := runMintCLI(io.Discard, k, clDefault, "nonexistent", "localhost", now); err == nil || !strings.Contains(err.Error(), "seeded") {
 		t.Fatalf("expected unknown source error listing valid sources, got: %v", err)
 	}
-	// Malicious -host falls back to safeHost("localhost"); non-loopback host uses https.
-	badHost := mustMint(t, k, clDefault, "seeded", "evil.test/inject\r\nX: 1", now)
-	if badHost.InternalURL != wantLocal {
+	// Malicious -host falls back to safeHost("localhost"); non-loopback and lookalike hosts use https.
+	if badHost := mustMint(t, k, clDefault, "seeded", "evil.test/inject\r\nX: 1", now); badHost.InternalURL != wantLocal {
 		t.Fatalf("malicious host not sanitized: got %q, want %q", badHost.InternalURL, wantLocal)
 	}
-	prodHost := mustMint(t, k, clDefault, "seeded", "api.corp.example", now)
-	if prodHost.InternalURL != "https://api.corp.example"+k.prefix()+"/v1/token/verify" {
+	if prodHost := mustMint(t, k, clDefault, "seeded", "api.corp.example", now); prodHost.InternalURL != "https://api.corp.example"+k.prefix()+"/v1/token/verify" {
 		t.Fatalf("non-loopback internal_url = %q", prodHost.InternalURL)
+	}
+	if mintScheme("127.0.0.1.nip.io") != "https" || mintScheme("[::1].evil.test") != "https" ||
+		mintScheme("127.0.0.1:8088") != "http" || mintScheme("[::1]:8088") != "http" {
+		t.Fatalf("mintScheme loopback matching failed")
+	}
+}
+
+func TestSeededByteCodeStabilityAcrossLureAdditions(t *testing.T) {
+	baseLures := []LureDef{{ID: "env", Path: "/.env", Method: "GET", Status: 200, BodyLines: []string{"ok"}}}
+	sources := []string{"prod-db-canary", "ci-pipeline-secret"}
+	clBefore := compileLures(&LuresConfig{Version: 1, SeededSources: sources, Lures: baseLures})
+	minted := mustMint(t, k, clBefore, "prod-db-canary", "api.corp.example", time.Now())
+
+	// Adding new HTTP lures must not shift already-planted seeded_sources byte codes (255, 254, ...).
+	clAfter := compileLures(&LuresConfig{
+		Version: 1, SeededSources: sources,
+		Lures: append(baseLures,
+			LureDef{ID: "openapi", Path: "/openapi.json", Method: "GET", Status: 200, BodyLines: []string{"{}"}},
+			LureDef{ID: "actuator", Path: "/actuator/env", Method: "GET", Status: 200, BodyLines: []string{"{}"}},
+		),
+	})
+	if clBefore.bySource["prod-db-canary"] != 255 || clAfter.bySource["prod-db-canary"] != 255 {
+		t.Fatalf("seeded byte code shifted: before=%d after=%d", clBefore.bySource["prod-db-canary"], clAfter.bySource["prod-db-canary"])
+	}
+	v, origin, _ := k.check(minted.Token, time.Now())
+	if v != valid || (server{keys: k, lures: clAfter}).lureName(origin) != "prod-db-canary" {
+		t.Fatalf("attribution drifted after adding HTTP lures: verdict=%v lure=%q", v, (server{keys: k, lures: clAfter}).lureName(origin))
 	}
 }
 

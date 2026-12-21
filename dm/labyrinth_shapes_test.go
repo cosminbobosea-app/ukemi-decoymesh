@@ -47,20 +47,29 @@ func extractShapeLinks(t *testing.T, style string, body []byte) ([]string, *brea
 		return p.Pagination.NextURLs, p.Workflow
 	case "cloud_list":
 		var p cloudListPage
-		if err := json.Unmarshal(body, &p); err != nil || len(p.Summaries) == 0 {
+		if err := json.Unmarshal(body, &p); err != nil || len(p.Summaries) == 0 || p.Summaries[0].ResourceID == "" {
 			t.Fatalf("invalid cloud_list JSON: err=%v", err)
+		}
+		if !strings.Contains(string(body), `"ResourceId":`) || !strings.Contains(string(body), `"ServiceName":`) || strings.Contains(string(body), `"labels":`) {
+			t.Fatalf("cloud_list missing PascalCase item keys or leaked labels key")
 		}
 		return p.NextEndpoints, p.Continuation
 	case "graphql_relay":
 		var p graphqlRelayPage
-		if err := json.Unmarshal(body, &p); err != nil || !p.Data.ServiceRegistry.PageInfo.HasNextPage || len(p.Data.ServiceRegistry.Edges) == 0 {
+		if err := json.Unmarshal(body, &p); err != nil || !p.Data.ServiceRegistry.PageInfo.HasNextPage || len(p.Data.ServiceRegistry.Edges) == 0 || p.Data.ServiceRegistry.Edges[0].Node.RecordID == "" {
 			t.Fatalf("invalid graphql_relay JSON: err=%v", err)
+		}
+		if !strings.Contains(string(body), `"recordId":`) || !strings.Contains(string(body), `"serviceName":`) || strings.Contains(string(body), `"labels":`) {
+			t.Fatalf("graphql_relay missing camelCase item keys or leaked labels key")
 		}
 		return p.Data.ServiceRegistry.PageInfo.NextRoutes, p.Data.ServiceRegistry.LeaseState
 	case "hal_links":
 		var p halLinksPage
-		if err := json.Unmarshal(body, &p); err != nil || p.Links.Self == "" || len(p.Embedded.Resources) == 0 {
+		if err := json.Unmarshal(body, &p); err != nil || p.Links.Self == "" || len(p.Embedded.Resources) == 0 || p.Embedded.Resources[0].Href == "" {
 			t.Fatalf("invalid hal_links JSON: err=%v", err)
+		}
+		if !strings.Contains(string(body), `"href":`) || strings.Contains(string(body), `"labels":`) {
+			t.Fatalf("hal_links missing href key or leaked labels key")
 		}
 		return p.Links.Next, p.State
 	default:
