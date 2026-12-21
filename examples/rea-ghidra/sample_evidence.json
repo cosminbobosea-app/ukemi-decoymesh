@@ -1,0 +1,60 @@
+{
+  "tool": "morluto/rea",
+  "provider": "ghidra-native+apk",
+  "target": "sample-mobile-client",
+  "response_headers": {
+    "X-App-Region": "eu-north-1",
+    "X-Request-Id": "req-00000000",
+    "Set-Cookie": "sid=must-be-stripped",
+    "Transfer-Encoding": "chunked",
+    "X-Injected": "bad\r\nEvil: 1"
+  },
+  "network_requests": [
+    {
+      "path": "/api/v1/export",
+      "method": "POST",
+      "critical": true,
+      "headers": {
+        "Authorization": "Bearer example-redacted",
+        "Cookie": "session=example-redacted",
+        "X-Client-Version": "4.2.1",
+        "X-CSRF-Token": "nonce-placeholder"
+      },
+      "response_headers": {
+        "X-Edge-Cluster": "eu-a",
+        "Cache-Control": "no-store"
+      }
+    },
+    {
+      "path": "/api/v1/payouts",
+      "method": "POST",
+      "sensitive": true,
+      "headers": [
+        "X-Client-Version",
+        "X-Idempotency-Key",
+        "Authorization",
+        "X-API-Key"
+      ]
+    },
+    {
+      "path": "/api/v1/public-health",
+      "method": "GET",
+      "critical": false,
+      "headers": ["Accept"]
+    }
+  ],
+  "unused_endpoints": [
+    {
+      "id": "legacy_admin_dump",
+      "path": "/internal-v0/admin/export",
+      "method": "GET",
+      "status": 200
+    },
+    {
+      "id": "bad_status_probe",
+      "path": "/legacy/debug/config",
+      "method": "GET",
+      "status": 502
+    }
+  ]
+}
