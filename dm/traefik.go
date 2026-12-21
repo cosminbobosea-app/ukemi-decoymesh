@@ -11,15 +11,16 @@ func RenderTraefikConf(prefix string, cfg *LuresConfig, shadow bool) (string, er
 }
 
 func renderTraefikConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow bool) (string, error) {
-	paths, err := resolveProxyPaths(prefixes, cfg)
+	eff := effectivePrefixes(prefixes, cfg.EffectiveRoutePrefix())
+	paths, err := resolveProxyPaths(eff, cfg)
 	if err != nil {
 		return "", err
 	}
-	parts := make([]string, 0, len(paths)+len(prefixes))
+	parts := make([]string, 0, len(paths)+len(eff))
 	for _, p := range paths {
 		parts = append(parts, fmt.Sprintf("Path(`%s`)", p))
 	}
-	for _, pref := range prefixes {
+	for _, pref := range eff {
 		parts = append(parts, fmt.Sprintf("PathPrefix(`%s/`)", pref))
 	}
 	rule := strings.Join(parts, " || ")

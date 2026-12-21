@@ -31,6 +31,10 @@ func resolveProxyPaths(prefixes []string, cfg *LuresConfig) ([]string, error) {
 }
 
 func nginxLocationBody(shadow, intercept bool) string {
+	return nginxLocationBodyWithZone(shadow, intercept, "decoy")
+}
+
+func nginxLocationBodyWithZone(shadow, intercept bool, zone string) string {
 	if shadow {
 		return "        access_log /var/log/nginx/decoy_shadow.log combined;\n        proxy_pass http://app;\n        proxy_set_header Host $host;\n    }\n"
 	}
@@ -38,7 +42,7 @@ func nginxLocationBody(shadow, intercept bool) string {
 	if intercept {
 		ic = "        proxy_intercept_errors on;\n"
 	}
-	return "        limit_req zone=decoy burst=20 nodelay;\n        limit_req_status 429;\n        client_max_body_size 4k;\n" + ic +
+	return fmt.Sprintf("        limit_req zone=%s burst=20 nodelay;\n        limit_req_status 429;\n        client_max_body_size 4k;\n", zone) + ic +
 		"        error_page 429 = @devnull;   # excess decoy traffic: static Nginx response\n        error_page 502 503 504 = @app;   # sidecar down: fall back to app\n" +
 		"        proxy_pass http://decoy;\n        proxy_set_header Host $host;\n        proxy_set_header Cookie \"\";\n        proxy_set_header X-Real-IP $remote_addr;\n" +
 		"        proxy_set_header X-Edge-Key \"${EDGE_KEY}\";\n        proxy_connect_timeout 1s;\n        proxy_read_timeout 5s;\n    }\n"
@@ -73,21 +77,31 @@ func renderNginxConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow boo
 	if err := cfg.Validate(); err != nil {
 		return "", err
 	}
+	eff := effectivePrefixes(prefixes, cfg.EffectiveRoutePrefix())
+	splitZones := cfg.RoutePrefix != "" && !shadow
 	var b strings.Builder
 	hdr := "upstream app   { server ${APP_ADDR}; }\nserver {\n    listen ${LISTEN_PORT};\n    location / { proxy_pass http://app; proxy_set_header Host $host; }\n    location @app { proxy_pass http://app; proxy_set_header Host $host; }\n"
 	if !shadow {
-		hdr = "limit_req_zone $binary_remote_addr zone=decoy:10m rate=5r/s;\nupstream decoy { server ${DECOY_ADDR}; }\n" + hdr +
+		zones := "limit_req_zone $binary_remote_addr zone=decoy:10m rate=5r/s;\n"
+		if splitZones {
+			zones += "limit_req_zone $binary_remote_addr zone=decoy_replay:4m rate=10r/s;\n"
+		}
+		hdr = zones + "upstream decoy { server ${DECOY_ADDR}; }\n" + hdr +
 			"    location @devnull { default_type application/json; return 429 '{\"status\":\"rate_limited\",\"items\":[]}'; }\n"
 	}
 	b.WriteString(hdr)
 	body := nginxLocationBody(shadow, true)
+	replayBody := body
+	if splitZones {
+		replayBody = nginxLocationBodyWithZone(shadow, true, "decoy_replay")
+	}
 	for _, p := range cfg.UniquePaths() {
-		if !hasAnyPrefix(p, prefixes) {
+		if !hasAnyPrefix(p, eff) {
 			fmt.Fprintf(&b, "    location = %s {\n%s", p, body)
 		}
 	}
-	for _, pref := range prefixes {
-		fmt.Fprintf(&b, "    location ^~ %s/ {\n%s", pref, body)
+	for _, pref := range eff {
+		fmt.Fprintf(&b, "    location ^~ %s/ {\n%s", pref, replayBody)
 	}
 	b.WriteString("}\n")
 	return b.String(), nil

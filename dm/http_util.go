@@ -57,6 +57,27 @@ func parseBearerToken(auth string) string {
 	return auth
 }
 
+// extractRequestToken checks common API credential vectors in deterministic priority order.
+func extractRequestToken(r *http.Request) string {
+	candidates := []string{
+		parseBearerToken(r.Header.Get("Authorization")),
+		r.Header.Get("X-API-Key"),
+		r.Header.Get("Api-Key"),
+		r.Header.Get("X-Auth-Token"),
+	}
+	if r.URL != nil {
+		q := r.URL.Query()
+		candidates = append(candidates, q.Get("api_key"), q.Get("token"))
+	}
+	for _, c := range candidates {
+		c = strings.TrimSpace(c)
+		if c != "" && len(c) <= maxRequestTokenLen {
+			return c
+		}
+	}
+	return ""
+}
+
 // extractRightmostIP returns the rightmost valid IP from X-Forwarded-For (appended by the trusted proxy).
 func extractRightmostIP(xff string) string {
 	if xff == "" {

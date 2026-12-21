@@ -12,17 +12,19 @@ import (
 )
 
 const (
-	window     = time.Minute
-	maxEntries = 10000
-	maxPerMin  = 60 // global webhook rate cap
+	window            = time.Minute
+	maxEntries        = 10000
+	maxPerMin         = 60 // global public-lure webhook rate cap
+	maxPriorityPerMin = 60 // reserved priority budget for seeded_sources
 )
 
 type alert struct {
-	Event  string `json:"event"`
-	Lure   string `json:"lure"`
-	Canary string `json:"canary_id"`
-	IP     string `json:"ip"`
-	Count  int    `json:"count"`
+	Event    string `json:"event"`
+	Lure     string `json:"lure"`
+	Canary   string `json:"canary_id"`
+	IP       string `json:"ip"`
+	Count    int    `json:"count"`
+	priority bool
 }
 
 type entry struct {
@@ -38,6 +40,8 @@ type aggregator struct {
 	out            chan alert
 	budget         int
 	reset          time.Time
+	priorityBudget int
+	priorityReset  time.Time
 	log            *slog.Logger
 	dropReset      time.Time
 	dropLogged     bool
@@ -94,13 +98,17 @@ func (g *aggregator) recordDrop(a alert, now time.Time) {
 
 // emit assumes mu is held; never blocks on network.
 func (g *aggregator) emit(a alert, now time.Time) {
-	if now.Sub(g.reset) >= time.Minute {
-		g.reset, g.budget = now, maxPerMin
+	budget, reset, capLimit := &g.budget, &g.reset, maxPerMin
+	if a.priority {
+		budget, reset, capLimit = &g.priorityBudget, &g.priorityReset, maxPriorityPerMin
 	}
-	if g.budget > 0 {
+	if now.Sub(*reset) >= time.Minute {
+		*reset, *budget = now, capLimit
+	}
+	if *budget > 0 {
 		select {
 		case g.out <- a:
-			g.budget--
+			*budget--
 			return
 		default:
 		}

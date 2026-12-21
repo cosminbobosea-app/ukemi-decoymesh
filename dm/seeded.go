@@ -66,6 +66,9 @@ func validateSeededSources(sources []string, seenID map[string]struct{}, customL
 // registerSeededSources assigns stable top-down byte codes (255, 254, ...) for seeded sources
 // so adding new HTTP lures (4, 5, ...) never shifts existing planted canary codes.
 func registerSeededSources(res *compiledLures, sources []string, nextCode int) {
+	if res.seeded == nil {
+		res.seeded = make(map[byte]bool, len(sources)+1)
+	}
 	seedCode := 255
 	for _, s := range sources {
 		if seedCode < nextCode {
@@ -75,12 +78,18 @@ func registerSeededSources(res *compiledLures, sources []string, nextCode int) {
 		seedCode--
 		res.names[code] = s
 		res.bySource[s] = code
+		res.seeded[code] = true
 	}
 	if _, exists := res.bySource[defaultSeededSource]; !exists && seedCode >= nextCode {
 		code := byte(seedCode)
 		res.names[code] = defaultSeededSource
 		res.bySource[defaultSeededSource] = code
+		res.seeded[code] = true
 	}
+}
+
+func (c compiledLures) isSeededCode(code byte) bool {
+	return c.seeded[code]
 }
 
 func validateCLIModes(proxyMode, mintSrc string) error {
@@ -118,13 +127,14 @@ func runMintCLI(w io.Writer, keys keyring, cl compiledLures, source, host string
 		sort.Strings(valid)
 		return fmt.Errorf("unknown mint source %q (valid sources: %s)", source, strings.Join(valid, ", "))
 	}
-	tok := keys.mint(code, now)
+	tok := formatCanaryToken(keys.mint(code, now), cl.evasion.tokenPrefix)
+	pref := effectivePrefix(keys.prefix(), cl.evasion.routePrefix)
 	h := safeHost(host)
 	out := mintOutput{
 		Source:      source,
 		Token:       tok,
 		AuthHeader:  "Authorization: Bearer " + tok,
-		InternalURL: fmt.Sprintf("%s://%s%s/v1/token/verify", mintScheme(h), h, keys.prefix()),
+		InternalURL: fmt.Sprintf("%s://%s%s/v1/token/verify", mintScheme(h), h, pref),
 		TTLDays:     keys.effectiveMaxAgeDays(),
 	}
 	enc := json.NewEncoder(w)

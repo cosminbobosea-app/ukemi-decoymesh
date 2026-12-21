@@ -17,11 +17,14 @@ const (
 
 // LuresConfig defines the top-level JSON schema for dynamic decoy lures.
 type LuresConfig struct {
-	Version       int              `json:"version"`
-	Defaults      LureDefaults     `json:"defaults"`
-	Labyrinth     *LabyrinthConfig `json:"labyrinth,omitempty"`
-	SeededSources []string         `json:"seeded_sources,omitempty"`
-	Lures         []LureDef        `json:"lures"`
+	Version         int               `json:"version"`
+	Defaults        LureDefaults      `json:"defaults"`
+	Labyrinth       *LabyrinthConfig  `json:"labyrinth,omitempty"`
+	SeededSources   []string          `json:"seeded_sources,omitempty"`
+	RoutePrefix     string            `json:"route_prefix,omitempty"`
+	TokenPrefix     string            `json:"token_prefix,omitempty"`
+	ResponseHeaders map[string]string `json:"response_headers,omitempty"`
+	Lures           []LureDef         `json:"lures"`
 }
 
 // LureDefaults holds default properties inherited by individual lures.
@@ -107,7 +110,7 @@ func (c *LuresConfig) Validate() error {
 			return fmt.Errorf("too many custom lures: maximum %d supported", maxCustomLures)
 		}
 	}
-	return validateSeededSources(c.SeededSources, seenID, customCount)
+	return validateLuresExtensions(c, seenID, customCount)
 }
 
 func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]struct{}) error {
@@ -154,15 +157,6 @@ func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]str
 		}
 	}
 	return nil
-}
-
-func hasUnsafeNginxChar(p string) bool {
-	for _, r := range p {
-		if r < 0x21 || r > 0x7e || strings.ContainsRune(";{}\"'\\$#`", r) {
-			return true
-		}
-	}
-	return false
 }
 
 // UniquePaths returns deduplicated lure paths sorted alphabetically.
@@ -216,6 +210,8 @@ type compiledLures struct {
 	codes    map[string]byte
 	names    map[byte]string
 	bySource map[string]byte
+	seeded   map[byte]bool
+	evasion  evasionConfig
 }
 
 func compileLures(cfg *LuresConfig) compiledLures {
@@ -227,6 +223,8 @@ func compileLures(cfg *LuresConfig) compiledLures {
 		codes:    make(map[string]byte, len(cfg.Lures)),
 		names:    map[byte]string{1: "env", 2: "git-config", 3: "mesh-api"},
 		bySource: make(map[string]byte, len(cfg.Lures)+len(cfg.SeededSources)+1),
+		seeded:   make(map[byte]bool, len(cfg.SeededSources)+1),
+		evasion:  cfg.evasion(),
 	}
 	hasEnv, hasGit, nextCode := false, false, 4
 	for _, l := range cfg.Lures {

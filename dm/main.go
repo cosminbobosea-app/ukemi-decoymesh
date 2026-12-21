@@ -78,21 +78,21 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if handleHealthz(w, r) {
 		return
 	}
-	now, ip, p := time.Now(), s.clientIP(r), s.keys.prefix()
 	cl := s.activeLures()
+	now, ip, p := time.Now(), s.clientIP(r), effectivePrefix(s.keys.prefix(), cl.evasion.routePrefix)
 	routeKey := r.Method + " " + r.URL.Path
 	lureDef, isConfigLure := cl.byRoute[routeKey]
 	lure, lureName := byte(0), ""
 	switch {
 	case isConfigLure:
 		lure, lureName = cl.codes[routeKey], lureDef.ID
-	case hasAnyPrefix(r.URL.Path, s.keys.prefixes()):
+	case hasAnyPrefix(r.URL.Path, effectivePrefixes(s.keys.prefixes(), cl.evasion.routePrefix)):
 		lure, lureName = 3, lureNames[3]
 	default:
 		http.NotFound(w, r)
 		return
 	}
-	tok := parseBearerToken(r.Header.Get("Authorization"))
+	tok := stripTokenPrefix(extractRequestToken(r), cl.evasion.tokenPrefix)
 	v, origin, id := s.keys.check(tok, now)
 	ipHash := s.keys.ipHash(ip, now)
 	s.metrics.incHit(lureName)
@@ -110,11 +110,12 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		originName := s.lureName(origin)
 		s.metrics.incCanaryReplay(originName)
 		slog.Warn("canary_replay", "lure", originName, "canary_id", id, "ip_hash", ipHash)
-		s.alerts.add(alert{Event: "canary_replay", Lure: originName, Canary: id, IP: ip}, now)
+		s.alerts.add(alert{Event: "canary_replay", Lure: originName, Canary: id, IP: ip, priority: cl.isSeededCode(origin)}, now)
 		s.tarpit.wait(r.Context(), id, r.URL.Path)
 		if r.Context().Err() != nil {
 			return
 		}
+		applyResponseHeaders(w, cl.evasion.respHeaders)
 		w.Header().Set("Content-Type", "application/json")
 		if s.lab != nil {
 			w.Write(s.lab.respond(p, r.URL.Path, id, r.URL.Query(), now))
@@ -128,6 +129,7 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if ct == "" {
 			ct = "text/plain; charset=utf-8"
 		}
+		applyResponseHeaders(w, cl.evasion.respHeaders)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(lureDef.Status)
 		if lureDef.Method == http.MethodHead {
@@ -135,14 +137,15 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var minted string
 		if lureDef.Canary.Inject {
-			minted = s.keys.mint(lure, now)
+			minted = formatCanaryToken(s.keys.mint(lure, now), cl.evasion.tokenPrefix)
 		}
 		body := strings.ReplaceAll(strings.ReplaceAll(lureDef.RenderBody(minted), "{{PREFIX}}", p), "{{HOST}}", safeHost(r.Host))
 		io.WriteString(w, body+"\n")
 		return
 	}
+	applyResponseHeaders(w, cl.evasion.respHeaders)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"access_token": s.keys.mint(3, now)})
+	json.NewEncoder(w).Encode(map[string]string{"access_token": formatCanaryToken(s.keys.mint(3, now), cl.evasion.tokenPrefix)})
 }
 
 func main() {
@@ -179,15 +182,7 @@ func main() {
 	}
 	keys := keyring{secret: []byte(secret), prevSecret: []byte(prevSecret), maxAgeDays: cfg.CanaryMaxAgeDays()}
 	if proxyMode != "" {
-		var out string
-		switch proxyMode {
-		case "nginx":
-			out, err = renderNginxConfWithPrefixes(keys.prefixes(), cfg, *shadow)
-		case "caddy":
-			out, err = renderCaddyConfWithPrefixes(keys.prefixes(), cfg, *shadow)
-		case "traefik":
-			out, err = renderTraefikConfWithPrefixes(keys.prefixes(), cfg, *shadow)
-		}
+		out, err := renderProxyConfig(proxyMode, keys.prefixes(), cfg, *shadow)
 		if err != nil {
 			log.Fatalf("LURES_CONFIG: %v", err)
 		}

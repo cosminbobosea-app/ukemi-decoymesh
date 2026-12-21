@@ -11,13 +11,14 @@ func RenderCaddyConf(prefix string, cfg *LuresConfig, shadow bool) (string, erro
 }
 
 func renderCaddyConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow bool) (string, error) {
-	paths, err := resolveProxyPaths(prefixes, cfg)
+	eff := effectivePrefixes(prefixes, cfg.EffectiveRoutePrefix())
+	paths, err := resolveProxyPaths(eff, cfg)
 	if err != nil {
 		return "", err
 	}
-	matchers := make([]string, 0, len(paths)+len(prefixes))
+	matchers := make([]string, 0, len(paths)+len(eff))
 	matchers = append(matchers, paths...)
-	for _, pref := range prefixes {
+	for _, pref := range eff {
 		matchers = append(matchers, pref+"/*")
 	}
 
