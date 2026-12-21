@@ -1,5 +1,12 @@
 # Security Policy
 
+## Supported Versions
+
+| Version | Supported |
+| --- | --- |
+| 1.3.x | Yes |
+| < 1.3.0 | No (upgrade to latest release) |
+
 ## Defensive Scope
 
 Ukemi - DecoyMesh is strictly a defensive deception and tripwire service:
@@ -16,7 +23,7 @@ Please do **not** open a public GitHub issue for security vulnerabilities.
 Report security issues privately via GitHub Security Advisories on this repository (or contact the maintainers through the repository security contact) with:
 
 - A clear description of the vulnerability and reproduction steps.
-- Potential impact (e.g., bypass of `X-Edge-Key`, cursor forgery, DoS/amplification, or secret/PII leak).
+- Potential impact (e.g., bypass of `X-Edge-Key`, `lures.json` validation bypass, cursor forgery, DoS/amplification, or secret/PII leak).
 
 We aim to acknowledge reports within 72 hours and coordinate a fix before public disclosure.
 
@@ -44,3 +51,11 @@ Run the `dm` sidecar with least privilege:
 ### Logging & Privacy
 
 Structured JSON logs (`stdout`) never include full canary tokens, cursors, secrets, passwords, request bodies, or raw client IP addresses (`ip_hash` uses daily-rotating HMAC-SHA256 pseudonymization). Raw client IPs appear only in webhook alert payloads for incident response and should be governed by a bounded retention policy (e.g., 30 days).
+
+### Custom Lures Configuration (`LURES_CONFIG` / `lures.json`)
+
+When using a custom JSON lures configuration file:
+
+- Mount `lures.json` read-only with restricted filesystem permissions (e.g., `chmod 640`).
+- Never place real credentials, API keys, or production tokens inside `body_lines`; use placeholders with `canary.inject: true` so canary tokens are minted dynamically.
+- Strict decoding (`DisallowUnknownFields` and trailing data rejection) and fail-fast validation are enforced at startup (`version: 1`, no `..` or `?` in `path`, `maxCustomLures = 252`, and a `64 KiB` body cap per lure).
