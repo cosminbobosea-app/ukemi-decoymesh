@@ -24,14 +24,12 @@ type causalRecord struct {
 	Rev    int               `json:"rev"`
 	Fields map[string]string `json:"fields"`
 }
-
 type causalSession struct {
 	rev      int
 	seq      uint64
 	lastSeen time.Time
 	records  []causalRecord
 }
-
 type causalStore struct {
 	mu       sync.Mutex
 	seq      uint64
@@ -39,7 +37,6 @@ type causalStore struct {
 }
 
 func newCausalStore() *causalStore { return &causalStore{sessions: make(map[string]*causalSession)} }
-
 func (cs *causalStore) evictLocked(now time.Time) {
 	for id, s := range cs.sessions {
 		if now.Sub(s.lastSeen) > causalSessionTTL {
@@ -47,8 +44,7 @@ func (cs *causalStore) evictLocked(now time.Time) {
 		}
 	}
 	for len(cs.sessions) > maxCausalSessions {
-		var oldID string
-		var oldSeq uint64
+		oldID, oldSeq := "", uint64(0)
 		for id, s := range cs.sessions {
 			if oldID == "" || s.seq < oldSeq {
 				oldID, oldSeq = id, s.seq
@@ -57,7 +53,6 @@ func (cs *causalStore) evictLocked(now time.Time) {
 		delete(cs.sessions, oldID)
 	}
 }
-
 func (cs *causalStore) touchLocked(cid string, now time.Time, create bool) *causalSession {
 	cs.evictLocked(now)
 	s, ok := cs.sessions[cid]
@@ -73,7 +68,6 @@ func (cs *causalStore) touchLocked(cid string, now time.Time, create bool) *caus
 	cs.evictLocked(now)
 	return s
 }
-
 func (cs *causalStore) snapshot(cid string, now time.Time) (int, []causalRecord) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
@@ -82,7 +76,13 @@ func (cs *causalStore) snapshot(cid string, now time.Time) (int, []causalRecord)
 	}
 	return 0, nil
 }
-
+func (cs *causalStore) bumpRev(cid string, now time.Time) int {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	s := cs.touchLocked(cid, now, true)
+	s.rev++
+	return s.rev
+}
 func (cs *causalStore) mutate(cid, id string, fields map[string]string, now time.Time, mode string) (causalRecord, int, bool) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
@@ -120,7 +120,6 @@ func (cs *causalStore) mutate(cid, id string, fields map[string]string, now time
 	}
 	return rec, s.rev, true
 }
-
 func setCausalHeaders(w http.ResponseWriter, cid string, rev int) {
 	sum := sha256.Sum256([]byte(cid + ":" + strconv.Itoa(rev)))
 	w.Header().Set("ETag", fmt.Sprintf(`"v%d-%s"`, rev, hex.EncodeToString(sum[:4])))
@@ -137,10 +136,8 @@ func parseCausalPayload(w http.ResponseWriter, r *http.Request) (string, map[str
 	for k, rv := range raw {
 		sk, sv := sanitizeCausalID(k), ""
 		switch v := rv.(type) {
-		case string:
-			sv = sanitizeForensicField(v, maxCausalValLen)
-		case float64, bool:
-			sv = fmt.Sprint(v)
+		case string, float64, bool:
+			sv = sanitizeForensicField(fmt.Sprint(v), maxCausalValLen)
 		}
 		if sk == "" || sv == "" {
 			continue
@@ -162,15 +159,20 @@ func injectSessionState(base []byte, rev int, recs []causalRecord) []byte {
 	if len(t) < 2 || t[len(t)-1] != '}' {
 		return base
 	}
-	for len(recs) > 0 {
-		sb, _ := json.Marshal(map[string]any{"rev": rev, "records": recs})
-		out := append(append(append(bytes.Clone(t[:len(t)-1]), `,"session_state":`...), sb...), '}', '\n')
+	if recs == nil {
+		recs = []causalRecord{}
+	}
+	for {
+		rb, _ := json.Marshal(recs)
+		out := append(append(append(bytes.Clone(t[:len(t)-1]), `,"session_state":{"rev":`...), fmt.Sprintf(`%d,"records":%s}`, rev, rb)...), '}', '\n')
 		if len(out) <= maxLabyrinthBytes {
 			return out
 		}
+		if len(recs) == 0 {
+			return base
+		}
 		recs = recs[1:]
 	}
-	return base
 }
 
 func (l *labyrinth) serveCausalReplay(w http.ResponseWriter, r *http.Request, prefix, cid string, now time.Time) {
@@ -181,11 +183,11 @@ func (l *labyrinth) serveCausalReplay(w http.ResponseWriter, r *http.Request, pr
 		}
 		_, rev, ok := l.causal.mutate(cid, id, nil, now, r.Method)
 		setCausalHeaders(w, cid, rev)
+		st, body := http.StatusOK, map[string]any{"deleted": true, "id": id, "rev": rev}
 		if !ok {
-			writeJSON(w, http.StatusNotFound, map[string]any{"error": "not_found", "rev": rev})
-			return
+			st, body = http.StatusNotFound, map[string]any{"error": "not_found", "rev": rev}
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id, "rev": rev})
+		writeJSON(w, st, body)
 		return
 	}
 	if r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodPatch {
@@ -194,17 +196,16 @@ func (l *labyrinth) serveCausalReplay(w http.ResponseWriter, r *http.Request, pr
 	}
 	bodyID, fields, errCode, errMsg := parseCausalPayload(w, r)
 	if errCode != 0 {
-		rev, _ := l.causal.snapshot(cid, now)
+		rev := l.causal.bumpRev(cid, now)
 		setCausalHeaders(w, cid, rev)
 		writeJSON(w, errCode, map[string]any{"error": errMsg, "rev": rev})
 		return
 	}
 	if id == "" {
-		id = bodyID
-	}
-	if id == "" {
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%v", cid, fields)))
-		id = "rec-" + hex.EncodeToString(sum[:4])
+		if id = bodyID; id == "" {
+			sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%v", cid, fields)))
+			id = "rec-" + hex.EncodeToString(sum[:4])
+		}
 	}
 	rec, rev, ok := l.causal.mutate(cid, id, fields, now, r.Method)
 	setCausalHeaders(w, cid, rev)
@@ -220,10 +221,13 @@ func (l *labyrinth) serveCausalReplay(w http.ResponseWriter, r *http.Request, pr
 	}
 	writeJSON(w, status, map[string]any{"status": label, "id": id, "rev": rev, "record": rec, "links": links})
 }
-
 func (l *labyrinth) handleCausalRead(w http.ResponseWriter, r *http.Request, prefix, cid string, now time.Time) {
 	rev, recs := l.causal.snapshot(cid, now)
 	setCausalHeaders(w, cid, rev)
+	w.Header().Set("Content-Type", "application/json")
+	if r.Method == http.MethodHead {
+		return
+	}
 	if raw, has := extractCursorWithParams(r.URL.Query(), l.vocab.cursorParams); has && rev > 0 {
 		if d, ok := l.codec.open(raw, cid, now); ok && d < clampDepthCap(l.depthCap) && (rev+int(d))%4 == 0 {
 			if links, ok := buildLinks(l.codec, prefix, cid, d+1, nodeSeed(cid, d+1, r.URL.Path), now, l.vocab); ok && len(links) > 0 {
@@ -234,7 +238,7 @@ func (l *labyrinth) handleCausalRead(w http.ResponseWriter, r *http.Request, pre
 		}
 	}
 	base := l.respond(prefix, r.URL.Path, cid, r.URL.Query(), now)
-	if rev > 0 {
+	if rev > 0 && !bytes.Equal(base, devnullBody) {
 		merged := injectSessionState(base, rev, recs)
 		if extra := len(merged) - len(base); extra > 0 && !l.budget.consume(extra, now) {
 			l.metrics.incLabyrinthBudgetExhausted()
@@ -242,6 +246,5 @@ func (l *labyrinth) handleCausalRead(w http.ResponseWriter, r *http.Request, pre
 		}
 		base = merged
 	}
-	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(base)
 }
