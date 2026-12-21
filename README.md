@@ -10,6 +10,16 @@ Out-of-band deception, cryptographic canary tripwire, and asymmetric cost engine
 
 Ukemi - DecoyMesh runs as a lightweight sidecar next to your real application using **only the Go standard library** (zero external dependencies) with native templates for **Nginx, Caddy, Traefik**, and a hardened **Kubernetes** sidecar manifest. It handles only explicit decoy routes that legitimate clients never call, mints verifiable HMAC canary tokens, alerts on confirmed replay, exposes optional loopback-only Prometheus `/metrics`, ships with SLSA build provenance and container SBOMs, and diverts persistent agents into a bounded deterministic labyrinth while keeping real application traffic untouched.
 
+## Real-World Use Cases
+
+Copy-paste-ready production playbooks live in [`docs/USE_CASES.md`](docs/USE_CASES.md):
+
+1. **[AI recon agents on a public SaaS API](docs/USE_CASES.md#scenario-1-catching-autonomous-ai-recon-agents-on-a-public-saas-api)** — 7-day `-shadow` validation, Honey-OpenAPI pack (`schema_style: "auto"`, `breadcrumbs: true`, `replay_delay_ms: 400`), and immediate `canary_replay` alerting.
+2. **[Silent SQLi & stolen database backups](docs/USE_CASES.md#scenario-2-detecting-silent-sql-injection-or-stolen-database-backups)** — mint stateless DB canaries (`./dm -mint prod-db-api-keys`) with stable top-down byte-code attribution.
+3. **[Compromised Git repos, CI/CD & developer machines](docs/USE_CASES.md#scenario-3-detecting-compromised-git-repos-cicd-pipelines-or-developer-machines)** — plant `./dm -mint github-ci-runner` / `dev-env-canary` credentials with zero DB state.
+4. **[Zero-false-positive auto-banning](docs/USE_CASES.md#scenario-4-zero-false-positive-auto-banning-with-relaypy-fail2ban-and-crowdsec)** — feed verified HMAC `canary_replay` webhooks via `examples/webhooks/relay.py` into Fail2ban or CrowdSec while keeping `ip_hash` privacy on `dm` `stdout`.
+5. **[Hardened Kubernetes sidecar & rotation](docs/USE_CASES.md#scenario-5-hardened-kubernetes-sidecar-with-prometheus-alerting-and-zero-downtime-rotation)** — GHCR `v1.7.1` sidecar, loopback Prometheus PromQL alerts, and 3-step `*_PREVIOUS` secret rotation.
+
 ## Architecture & Three-Layer Model
 
 ```text
@@ -101,8 +111,8 @@ docker pull ghcr.io/cosminbobosea-app/ukemi-decoymesh:latest
 Static cross-compiled binaries (`linux`/`darwin`, `amd64`/`arm64`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/cosminbobosea-app/ukemi-decoymesh/releases). Verify SLSA build provenance for release binaries and container images with the GitHub CLI:
 
 ```bash
-gh attestation verify dm_v1.7.0_linux_amd64 --owner cosminbobosea-app
-gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.7.0 --owner cosminbobosea-app
+gh attestation verify dm_v1.7.1_linux_amd64 --owner cosminbobosea-app
+gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.7.1 --owner cosminbobosea-app
 ```
 
 Useful runtime flags (`-version` and `-healthcheck` are evaluated before secret checks; `-mint` requires `DECOY_SECRET` and optional `LURES_CONFIG`, without requiring `EDGE_KEY`):
