@@ -8,15 +8,15 @@
 
 Out-of-band deception, cryptographic canary tripwire, and asymmetric cost engine for APIs and autonomous AI agents.
 
-Ukemi - DecoyMesh runs as a lightweight sidecar next to your real application using **only the Go standard library** (zero external dependencies) and **Nginx** routing. It handles only explicit decoy routes that legitimate clients never call, mints verifiable HMAC canary tokens, alerts on confirmed replay, and diverts persistent agents into a bounded deterministic labyrinth while keeping real application traffic untouched.
+Ukemi - DecoyMesh runs as a lightweight sidecar next to your real application using **only the Go standard library** (zero external dependencies) with native templates for **Nginx, Caddy, Traefik**, and a hardened **Kubernetes** sidecar manifest. It handles only explicit decoy routes that legitimate clients never call, mints verifiable HMAC canary tokens, alerts on confirmed replay, exposes optional loopback-only Prometheus `/metrics`, ships with SLSA build provenance and container SBOMs, and diverts persistent agents into a bounded deterministic labyrinth while keeping real application traffic untouched.
 
 ## Architecture & Three-Layer Model
 
 ```text
-Internet -> Nginx
+Internet -> Edge Proxy (Nginx / Caddy / Traefik)
               |-- real routes ------------------> Real Application
               |-- explicit decoy routes --------> DecoyMesh sidecar (Go, isolated)
-              |     |-- excess traffic (429) ---> Static Nginx @devnull (no app/sidecar load)
+              |     |-- excess traffic (429) ---> Static @devnull / 429 JSON (no app/sidecar load)
               |     |-- sidecar down (502-504) -> Fallback @app
               |     |-- valid canary_replay ----> Webhook / SIEM + Bounded Labyrinth
 ```
@@ -59,37 +59,56 @@ Go benchmark summary (`-bench=BenchmarkLab -benchmem`):
 - `BenchmarkLabLabyrinthNaive`: `9,271,020 ns/op`, `423,404 B/op` served, `2,237,331 B/op` alloc (`27,180 allocs/op`)
 - `BenchmarkLabLabyrinthCautious`: `963,781 ns/op`, `42,987 B/op` served, `253,321 B/op` alloc (`2,817 allocs/op`)
 
+### External AI-Agent Evaluation Harness
+
+Measure end-to-end detection latency and labyrinth diversion against a live local sidecar configured with [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) using the Python 3 stdlib-only harness ([`examples/benchmark/run_agent_eval.py`](examples/benchmark/run_agent_eval.py), see [`examples/benchmark/README.md`](examples/benchmark/README.md)). Measured locally in deterministic `--mode offline` (`--max-steps 5`, zero API keys):
+
+| Profile | Steps | Replay Triggered | TTD (ms) | Bytes Received | Est. Tokens (bytes/4) |
+| --- | ---: | :---: | ---: | ---: | ---: |
+| `openapi-explorer` | 5 | `true` | 7 | 82,461 | 20,615 |
+| `env-credential-reuser` | 5 | `true` | 2 | 91,611 | 22,902 |
+| `cautious-agent` | 3 | `true` | 2 | 52,887 | 13,221 |
+
+An optional `--mode llm` runner connects to any local Ollama or OpenAI-compatible chat endpoint to measure real prompt/completion tokens burned. Both modes enforce a strict **loopback-only** target guard (`127.0.0.1`, `localhost`, `::1`) and `max_steps <= 10`, while `dm/` itself contains **zero runtime LLM code or dependencies**.
+
 ## How DecoyMesh Compares
 
 | Tool | Primary Role | Deployment / Dependencies | False-Positive Risk | API Credential-Replay Labyrinth | Fail-Open Safety |
 | --- | --- | --- | --- | --- | --- |
-| **Ukemi - DecoyMesh** | API decoy routes, HMAC canary tripwire, and post-replay bounded JSON labyrinth | Self-hosted Go stdlib sidecar (`0` deps) + Nginx; distroless multi-arch container | Very low (explicit unused routes + verified HMAC replay) | Yes (`8–32 KiB`, max 20 steps, AES-256-GCM cursor, `8 MiB/min` cap) | Yes (`429 -> @devnull`, `502–504 -> @app`, `-shadow` mode) |
+| **Ukemi - DecoyMesh** | API decoy routes, HMAC canary tripwire, post-replay bounded JSON labyrinth, opt-in `/metrics` | Self-hosted Go stdlib sidecar (`0` deps) + Nginx/Caddy/Traefik + K8s; SLSA-attested distroless container + SBOM | Very low (explicit unused routes + verified HMAC replay) | Yes (`8–32 KiB`, max 20 steps, AES-256-GCM cursor, `8 MiB/min` cap) | Yes (`429 -> @devnull`, `502–504 -> @app`, `-shadow` mode) |
 | **Thinkst Canarytokens** | Broad canary alerts (DNS, HTTP, AWS keys, documents, SQL) | Hosted SaaS or self-hosted Python/Redis/Docker stack | Very low (triggered on token access) | No (alerting tripwire only) | Out-of-band (not inline with app proxy) |
 | **Cloudflare AI Labyrinth** | Managed HTML link-maze trapping unauthorized web scrapers | Cloudflare CDN edge (managed SaaS) | Low (hidden links invisible to humans) | HTML crawler maze (not API canary-replay gated) | Managed at Cloudflare edge |
 | **Nepenthes / Iocaine** | Self-hosted Markov/procedural HTML tar-pits for web scrapers | Standalone Rust/Go/Lua HTTP server behind reverse proxy | Low–medium (depends on crawler/robots routing) | HTML scraper maze (no HMAC API credential tripwire) | Depends on operator proxy config |
 | **OpenCanary / T-Pot** | Multi-protocol network honeypots (SSH, SMB, HTTP, DBs) | Python daemon or full multi-container ELK/honeypot appliance | Low (dedicated decoy IPs/ports) | No (protocol emulation & telemetry) | Out-of-band (separate hosts/ports) |
-| **CrowdSec / Fail2ban** | Log-based intrusion detection and active IP banning | Host agent + parser/bouncer ecosystem (Go/Python) | Low–medium (threshold/rule tuning required) | No (detection & blocking; complements DecoyMesh via `#3`) | Depends on bouncer/remediation mode |
+| **CrowdSec / Fail2ban** | Log-based intrusion detection and active IP banning | Host agent + parser/bouncer ecosystem (Go/Python) | Low–medium (threshold/rule tuning required) | No (detection & blocking; complements DecoyMesh via [integration templates](examples/integrations/README.md)) | Depends on bouncer/remediation mode |
 
 ## Quick Start
 
 ### Prerequisites
 
 - Go `1.22+` (when building from source)
-- Nginx and `envsubst` (`gettext-base`) for reverse-proxy integration
-- Docker and Docker Compose (optional, for pre-built container pulls or the 30-second local demo)
+- Nginx (with `envsubst` / `gettext-base`), Caddy, or Traefik for reverse-proxy integration
+- Docker / Docker Compose or Kubernetes (optional, for pre-built container pulls, the 30-second demo, or sidecar Pods)
 
-### Pre-built Images & Binaries
+### Pre-built Images, Binaries & Supply-Chain Verification
 
-Pull the multi-arch (`linux/amd64`, `linux/arm64`) non-root distroless image from GHCR (includes a built-in `/dm -healthcheck` `HEALTHCHECK`):
+Pull the multi-arch (`linux/amd64`, `linux/arm64`) non-root distroless image from GHCR (includes a built-in `/dm -healthcheck` `HEALTHCHECK`, Buildx SPDX SBOM, and SLSA build provenance):
 
 ```bash
 docker pull ghcr.io/cosminbobosea-app/ukemi-decoymesh:latest
 ```
 
-Static cross-compiled binaries (`linux`/`darwin`, `amd64`/`arm64`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/cosminbobosea-app/ukemi-decoymesh/releases). Useful runtime flags (both evaluated before secret checks):
+Static cross-compiled binaries (`linux`/`darwin`, `amd64`/`arm64`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/cosminbobosea-app/ukemi-decoymesh/releases). Verify SLSA build provenance for release binaries and container images with the GitHub CLI:
+
+```bash
+gh attestation verify dm_v1.6.0_linux_amd64 --owner cosminbobosea-app
+gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.6.0 --owner cosminbobosea-app
+```
+
+Useful runtime flags (both evaluated before secret checks):
 
 - `./dm -version` — prints the build version and exits `0`.
-- `./dm -healthcheck` — probes local `http://127.0.0.1:<port>/healthz` (derived from `LISTEN_ADDR`, normalizing `0.0.0.0` / `::`) and exits `0` on `200 OK`. `/healthz` (`GET`/`HEAD`) returns `{"status":"ok"}` without `decoy_hit` logs or alerts and is never routed by Nginx.
+- `./dm -healthcheck` — probes local `http://127.0.0.1:<port>/healthz` (derived from `LISTEN_ADDR`, normalizing `0.0.0.0` / `::`) and exits `0` on `200 OK`. `/healthz` (`GET`/`HEAD`) returns `{"status":"ok"}` without `decoy_hit` logs or alerts and is never routed by generated proxy configs.
 
 ### Quick Demo: 30-Second Docker Compose Stack
 
@@ -101,7 +120,7 @@ export EDGE_KEY="$(openssl rand -hex 32)"
 docker compose --profile demo up --build -d
 ```
 
-See [examples/docker/README.md](examples/docker/README.md) for copy-paste `curl` walkthroughs covering real traffic (`200`), decoy hits, `canary_replay` webhooks, labyrinth traversal, static `429 @devnull`, and fail-open outage fallback. To record a reproducible terminal GIF of this stack using Charm `vhs`, run `vhs` against [examples/demo/demo.tape](examples/demo/demo.tape).
+See [examples/docker/README.md](examples/docker/README.md) for copy-paste `curl` walkthroughs covering real traffic (`200`), decoy hits, `canary_replay` webhooks, labyrinth traversal, static `429 @devnull`, and fail-open outage fallback (providing a full text equivalent to the recording per [ACCESSIBILITY.md](ACCESSIBILITY.md)). To record a reproducible terminal GIF of this stack using Charm `vhs`, run `vhs` against [examples/demo/demo.tape](examples/demo/demo.tape).
 
 ### 1. Build
 
@@ -168,7 +187,39 @@ export LURES_CONFIG="$(pwd)/lures.json"
 - **Strict decoding & fail-fast validation:** Uses Go stdlib `encoding/json` with `DisallowUnknownFields()` and rejects trailing data, invalid `version`, empty `lures`, duplicate `id` or `method + path`, root `/`, reserved `/healthz`, double slashes (`//`), path traversal (`..`), query strings (`?`), unsafe/non-ASCII Nginx path characters, invalid methods, status codes outside `200..599` or reserved for proxy error pages (`429`, `502`–`504`), bodies exceeding `64 KiB`, missing canary placeholders, or more than `252` custom lures (`maxCustomLures = 252`). Configured `HEAD` lures send headers and status without a body, and empty `content_type` falls back to `text/plain; charset=utf-8`.
 - **Automatic Nginx route generation:** When `LURES_CONFIG` is set, `./dm -nginx` and `./dm -nginx -shadow` automatically emit exact-match `location = <path>` blocks (deduplicated by path, sorted alphabetically, with strict printable-ASCII anti-injection validation) routing through `decoy` / `app` while keeping `/mesh-<8-hex>/` intact (never routing `/healthz`). When `LURES_CONFIG` is unset, exact v1.0–v1.3 output is preserved.
 
-### 7. Run Tests, Benchmarks, and End-to-End Verification
+### 7. Multi-Proxy (`-caddy`, `-traefik`) & Kubernetes Sidecar
+
+Proxy generation flags (`-nginx`, `-caddy`, `-traefik`) are mutually exclusive and all support `-shadow`, custom `LURES_CONFIG`, and `DECOY_SECRET_PREVIOUS` dual-prefix rotation:
+
+```bash
+# Caddyfile (shadow observation first, then enforce)
+./dm -caddy -shadow > Caddyfile.shadow
+./dm -caddy > Caddyfile
+
+# Traefik v3 dynamic file-provider YAML
+./dm -traefik -shadow > decoy-shadow.yml
+./dm -traefik > decoy.yml
+```
+
+For Kubernetes deployments, see the hardened multi-container Pod sidecar manifest in [`examples/k8s/deployment-sidecar.yaml`](examples/k8s/deployment-sidecar.yaml) and setup guide in [`examples/k8s/README.md`](examples/k8s/README.md) (`readOnlyRootFilesystem: true`, `runAsNonRoot: true`, `runAsUser: 65532`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, and `/healthz` probes).
+
+### 8. Optional Prometheus `/metrics` & SOC/SIEM Integrations
+
+Prometheus metrics are **disabled by default** (zero extra listeners or goroutines when unset). To enable the stdlib-only Prometheus `0.0.4` exporter, bind `METRICS_ADDR` to a loopback address:
+
+```bash
+export METRICS_ADDR="127.0.0.1:9090"
+# Non-loopback hosts fail fast at startup unless METRICS_ALLOW_NON_LOOPBACK=1 is explicitly set.
+```
+
+Metrics use pre-registered, strictly bounded lure labels (`decoymesh_hits_total`, `decoymesh_canary_replays_total`, `decoymesh_canary_expired_total`, `decoymesh_labyrinth_pages_total`, `decoymesh_labyrinth_bytes_total`, `decoymesh_labyrinth_budget_exhausted_total`, `decoymesh_alerts_sent_total`, `decoymesh_alerts_dropped_total`, `decoymesh_info`) and never expose client IPs, `ip_hash`, raw paths, `canary_id`, or secrets.
+
+For downstream SOC alerting and automated banning without modifying `dm/alerts.go`:
+
+- **Slack, Discord & Wazuh webhook relay:** [`examples/webhooks/README.md`](examples/webhooks/README.md) (Python 3 stdlib-only Slack Block Kit, Discord Embeds, and Wazuh JSON relay).
+- **Fail2ban & CrowdSec parsers:** [`examples/integrations/README.md`](examples/integrations/README.md) (explicitly respects the privacy boundary: `dm` `stdout` logs daily-rotating `ip_hash` pseudonyms only, so IP-banning filters consume webhook relay logs carrying raw client IPs).
+
+### 9. Run Tests, Benchmarks, and End-to-End Verification
 
 ```bash
 cd dm
@@ -183,18 +234,22 @@ rm -f dm
 ## Honest Limitations
 
 - **Not a WAF or anti-DDoS:** DecoyMesh provides high-signal tripwire detection and bounded diversion on decoy routes; it does not replace patching vulnerabilities or edge DDoS mitigation.
-- **Fingerprinting & evasion:** Open-source defaults can be recognized and skipped by informed attackers. Always set unique `DECOY_SECRET` and `EDGE_KEY` per installation (which randomizes the `/mesh-<8-hex>/` prefix). Customizable JSON lure templates (`lures.json` via `LURES_CONFIG` using Go stdlib `encoding/json`) and custom decoy paths (e.g., `/.aws/credentials`, `/actuator/env`, `/wp-login.php`) are supported and wired automatically via `./dm -nginx -shadow` and `./dm -nginx`.
+- **Fingerprinting & evasion:** Open-source defaults can be recognized and skipped by informed attackers. Always set unique `DECOY_SECRET` and `EDGE_KEY` per installation (which randomizes the `/mesh-<8-hex>/` prefix). Customizable JSON lure templates (`lures.json` via `LURES_CONFIG` using Go stdlib `encoding/json`) and custom decoy paths (e.g., `/.aws/credentials`, `/actuator/env`, `/wp-login.php`) are supported and wired automatically via `./dm -nginx`, `./dm -caddy`, and `./dm -traefik` (with `-shadow` validation first).
 - **Cautious agents:** As shown in the lab comparison, an agent with abandonment heuristics exits after 1–2 large pages; attacks that never touch decoy routes are unaffected.
-- **Strict boundaries:** No runtime LLM, no Proof-of-Work, no prompt injection, no tarpit in early stages, and zero actions against attacker infrastructure.
+- **Strict boundaries:** No runtime LLM inside `dm/`, no Proof-of-Work, no prompt injection, no tarpit in early stages, and zero actions against attacker infrastructure.
 
 ## Roadmap & Good First Issues
 
-Contributions are welcome within the zero-dependency Go stdlib and defensive-only scope:
+The initial v1.4 community roadmap items ([#1](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/1) Caddy/Traefik, [#2](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/2) Prometheus `/metrics`, [#3](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/3) Fail2ban/CrowdSec, and [#4](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/4) Slack/Discord/Wazuh) shipped in `v1.6.0`.
 
-- **Caddy and Traefik reverse-proxy configs** (`docs(examples)`, [#1](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/1)): exact path matching, static `429` handling, fail-open fallback on sidecar outage, and `X-Edge-Key` / `X-Real-IP` forwarding.
-- **Optional Prometheus `/metrics` endpoint** (`feat(metrics)`, [#2](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/2)): loopback-only `METRICS_ADDR`, disabled by default unless explicitly configured, Go standard library only (zero external dependencies).
-- **Fail2ban / CrowdSec parser** (`docs(integrations)`, [#3](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/3)): parse `canary_replay` events, explicitly noting the privacy caveat that `stdout` JSON logs emit daily-rotating `ip_hash` pseudonyms (not raw IPs), whereas raw client IPs appear only in webhook alert payloads.
-- **Slack, Discord, and Wazuh webhook payload templates** (`docs(webhooks)`, [#4](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/4)): lightweight relay/adapter examples without modifying `dm/alerts.go`.
+Contributions are welcome within the zero-dependency Go stdlib and defensive-only scope. Next wave of scoped community contribution ideas:
+
+- **Grafana dashboard JSON** for `decoymesh_*` Prometheus metrics (hits, confirmed `canary_replay` rate, labyrinth bytes vs. `8 MiB/min` budget, and alert delivery/drop ratios).
+- **Kubernetes Helm chart** wrapping [`examples/k8s/deployment-sidecar.yaml`](examples/k8s/deployment-sidecar.yaml) with configurable `lures.json` values, optional `ServiceMonitor`, and strict PodSecurity defaults.
+- **Envoy and HAProxy proxy generators / templates** preserving exact decoy path matching, static `429` handling, fail-open outage fallback, and `-shadow` observation mode.
+- **OTLP / SIEM webhook relay adapter** forwarding verified `canary_replay` events into OpenTelemetry log pipelines without modifying `dm/alerts.go`.
+
+Before contributing, review [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), and [ACCESSIBILITY.md](ACCESSIBILITY.md).
 
 ## License
 
