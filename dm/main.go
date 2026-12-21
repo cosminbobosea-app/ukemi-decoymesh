@@ -16,6 +16,7 @@ import (
 )
 
 var (
+	version      = "dev"
 	lureNames    = map[byte]string{1: "env", 2: "git-config", 3: "mesh-api"}
 	defaultLures = compileLures(DefaultLuresConfig())
 )
@@ -64,12 +65,14 @@ func (s server) clientIP(r *http.Request) string {
 }
 
 func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if handleHealthz(w, r) {
+		return
+	}
 	now, ip, p := time.Now(), s.clientIP(r), s.keys.prefix()
 	cl := s.activeLures()
 	routeKey := r.Method + " " + r.URL.Path
 	lureDef, isConfigLure := cl.byRoute[routeKey]
-	var lure byte
-	var lureName string
+	lure, lureName := byte(0), ""
 	switch {
 	case isConfigLure:
 		lure, lureName = cl.codes[routeKey], lureDef.ID
@@ -116,9 +119,7 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if lureDef.Canary.Inject {
 			minted = s.keys.mint(lure, now)
 		}
-		body := lureDef.RenderBody(minted)
-		body = strings.ReplaceAll(body, "{{PREFIX}}", p)
-		body = strings.ReplaceAll(body, "{{HOST}}", r.Host)
+		body := strings.ReplaceAll(strings.ReplaceAll(lureDef.RenderBody(minted), "{{PREFIX}}", p), "{{HOST}}", r.Host)
 		io.WriteString(w, body+"\n")
 		return
 	}
@@ -190,24 +191,25 @@ func renderNginxConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow boo
 }
 
 func main() {
-	gen := flag.Bool("nginx", false, "print the Nginx template and exit")
-	shadow := flag.Bool("shadow", false, "with -nginx: observation mode")
+	gen, shadow := flag.Bool("nginx", false, "print the Nginx template and exit"), flag.Bool("shadow", false, "with -nginx: observation mode")
+	showVer, health := flag.Bool("version", false, "print version and exit"), flag.Bool("healthcheck", false, "probe local /healthz endpoint and exit")
 	flag.Parse()
-	secret := os.Getenv("DECOY_SECRET")
+	if handleMetaFlags(*showVer, *health) {
+		return
+	}
+	secret, prevSecret := os.Getenv("DECOY_SECRET"), os.Getenv("DECOY_SECRET_PREVIOUS")
 	if len(secret) < 32 {
 		log.Fatal("DECOY_SECRET is missing or shorter than 32 characters")
 	}
-	prevSecret := os.Getenv("DECOY_SECRET_PREVIOUS")
 	if err := validatePrevSecret("DECOY_SECRET_PREVIOUS", secret, prevSecret); err != nil {
 		log.Fatal(err)
 	}
 	var cfg *LuresConfig
 	if p := os.Getenv("LURES_CONFIG"); p != "" {
-		c, err := LoadLuresConfig(p)
-		if err != nil {
+		var err error
+		if cfg, err = LoadLuresConfig(p); err != nil {
 			log.Fatalf("LURES_CONFIG: %v", err)
 		}
-		cfg = c
 	}
 	keys := keyring{secret: []byte(secret), prevSecret: []byte(prevSecret), maxAgeDays: cfg.CanaryMaxAgeDays()}
 	if *gen {
@@ -218,11 +220,10 @@ func main() {
 		fmt.Print(out)
 		return
 	}
-	edge := os.Getenv("EDGE_KEY")
+	edge, prevEdge := os.Getenv("EDGE_KEY"), os.Getenv("EDGE_KEY_PREVIOUS")
 	if len(edge) < 32 {
 		log.Fatal("EDGE_KEY is missing or shorter than 32 characters")
 	}
-	prevEdge := os.Getenv("EDGE_KEY_PREVIOUS")
 	if err := validatePrevSecret("EDGE_KEY_PREVIOUS", edge, prevEdge); err != nil {
 		log.Fatal(err)
 	}

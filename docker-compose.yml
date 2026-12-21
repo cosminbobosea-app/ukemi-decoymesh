@@ -41,6 +41,12 @@ services:
       LURES_CONFIG: /etc/decoymesh/lures.json
       LISTEN_ADDR: 0.0.0.0:8080
       WEBHOOK_URL: ${WEBHOOK_URL:-http://webhook-sink:8090/}
+    healthcheck:
+      test: ["CMD", "/dm", "-healthcheck"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+      start_period: 1s
 
   webhook-sink:
     image: python:3.12-alpine
@@ -85,8 +91,10 @@ services:
         FROM nginx:1.27-alpine
         COPY --from=builder /out/dm /usr/local/bin/dm
     depends_on:
-      - app
-      - decoymesh
+      app:
+        condition: service_started
+      decoymesh:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8088:80"
     networks:

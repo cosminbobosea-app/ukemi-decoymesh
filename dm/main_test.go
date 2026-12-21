@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -141,5 +143,77 @@ func TestEdgeKeyRotationAndValidation(t *testing.T) {
 		if err := validatePrevSecret(name, curEdge, curEdge); err == nil {
 			t.Fatalf("%s identical to current must fail", name)
 		}
+	}
+}
+
+func TestHealthzEndpointAndIsolation(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	g := newAggregator()
+	s := server{keys: k, edgeKey: "edge-cur-0123456789abcdef0123456789", alerts: g, hits: newHitAggregator(logger), lab: newLabyrinth(k)}
+
+	// GET /healthz returns 200 JSON without X-Edge-Key, decoy_hit logs, or alerts.
+	wGet := httptest.NewRecorder()
+	s.ServeHTTP(wGet, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if wGet.Code != http.StatusOK || wGet.Header().Get("Content-Type") != "application/json" || wGet.Body.String() != "{\"status\":\"ok\"}\n" {
+		t.Fatalf("unexpected GET /healthz: code=%d ct=%q body=%q", wGet.Code, wGet.Header().Get("Content-Type"), wGet.Body.String())
+	}
+
+	// HEAD /healthz returns 200 JSON with empty body.
+	wHead := httptest.NewRecorder()
+	s.ServeHTTP(wHead, httptest.NewRequest(http.MethodHead, "/healthz", nil))
+	if wHead.Code != http.StatusOK || wHead.Header().Get("Content-Type") != "application/json" || wHead.Body.Len() != 0 {
+		t.Fatalf("unexpected HEAD /healthz: code=%d ct=%q bodyLen=%d", wHead.Code, wHead.Header().Get("Content-Type"), wHead.Body.Len())
+	}
+
+	// Non-GET/HEAD falls through to 404.
+	wPost := httptest.NewRecorder()
+	s.ServeHTTP(wPost, httptest.NewRequest(http.MethodPost, "/healthz", nil))
+	if wPost.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for POST /healthz, got %d", wPost.Code)
+	}
+	if logBuf.Len() != 0 || len(g.out) != 0 {
+		t.Fatalf("/healthz must not emit decoy_hit logs or alerts: logs=%q alerts=%d", logBuf.String(), len(g.out))
+	}
+
+	// RenderNginxConf must never route /healthz.
+	for _, cfg := range []*LuresConfig{nil, DefaultLuresConfig()} {
+		for _, shadow := range []bool{false, true} {
+			out, err := RenderNginxConf(k.prefix(), cfg, shadow)
+			if err != nil || strings.Contains(out, "/healthz") {
+				t.Fatalf("RenderNginxConf unexpectedly referenced /healthz (err=%v)", err)
+			}
+		}
+	}
+}
+
+func TestHealthzURLAndProbe(t *testing.T) {
+	urlCases := [][2]string{
+		{"", "http://127.0.0.1:8080/healthz"},
+		{"0.0.0.0:8080", "http://127.0.0.1:8080/healthz"},
+		{":8080", "http://127.0.0.1:8080/healthz"},
+		{"127.0.0.1:8080", "http://127.0.0.1:8080/healthz"},
+		{"[::]:8080", "http://[::1]:8080/healthz"},
+		{"[::1]:9090", "http://[::1]:9090/healthz"},
+	}
+	for _, tc := range urlCases {
+		if got := healthzURL(tc[0]); got != tc[1] {
+			t.Errorf("healthzURL(%q) = %q, want %q", tc[0], got, tc[1])
+		}
+	}
+
+	srv := httptest.NewServer(server{keys: k, edgeKey: "edge-cur-0123456789abcdef0123456789"})
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	if err := runHealthcheck(addr); err != nil {
+		t.Fatalf("runHealthcheck against healthy server failed: %v", err)
+	}
+
+	unhealthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer unhealthy.Close()
+	if err := runHealthcheck(strings.TrimPrefix(unhealthy.URL, "http://")); err == nil {
+		t.Fatal("expected error for 503 healthcheck response")
 	}
 }
