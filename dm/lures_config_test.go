@@ -109,6 +109,7 @@ func TestLuresConfigValidationErrors(t *testing.T) {
 		{"path_missing_slash", func(c *LuresConfig) { c.Lures[0].Path = "env" }},
 		{"path_traversal", func(c *LuresConfig) { c.Lures[0].Path = "/a/../b" }},
 		{"path_query_string", func(c *LuresConfig) { c.Lures[0].Path = "/.env?x=1" }},
+		{"path_backtick", func(c *LuresConfig) { c.Lures[0].Path = "/a`b" }},
 		{"path_healthz_reserved", func(c *LuresConfig) { c.Lures[0].Path = "/healthz" }},
 		{"ttl_negative", func(c *LuresConfig) { c.Defaults.CanaryTTLHours = -1 }},
 		{"ttl_too_small_1", func(c *LuresConfig) { c.Defaults.CanaryTTLHours = 1 }},

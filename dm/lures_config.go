@@ -157,7 +157,7 @@ func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]str
 
 func hasUnsafeNginxChar(p string) bool {
 	for _, r := range p {
-		if r < 0x21 || r > 0x7e || strings.ContainsRune(";{}\"'\\$#", r) {
+		if r < 0x21 || r > 0x7e || strings.ContainsRune(";{}\"'\\$#`", r) {
 			return true
 		}
 	}

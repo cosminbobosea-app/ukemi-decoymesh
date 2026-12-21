@@ -1,0 +1,164 @@
+# Hardened Kubernetes Pod sidecar example for Ukemi - DecoyMesh.
+# Create the required Secret before applying (see examples/k8s/README.md):
+#   kubectl create secret generic decoymesh-secrets \
+#     --from-literal=DECOY_SECRET="$(openssl rand -hex 32)" \
+#     --from-literal=EDGE_KEY="$(openssl rand -hex 32)" \
+#     --from-literal=WEBHOOK_URL="https://your-siem.example/hooks/decoymesh"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: decoymesh-lures
+data:
+  lures.json: |
+    {
+      "version": 1,
+      "defaults": {
+        "content_type": "text/plain; charset=utf-8",
+        "canary_ttl_hours": 720,
+        "labyrinth_depth_cap": 20
+      },
+      "lures": [
+        {
+          "id": "env",
+          "path": "/.env",
+          "method": "GET",
+          "status": 200,
+          "canary": {
+            "inject": true,
+            "placeholder": "{{CANARY_TOKEN}}"
+          },
+          "body_lines": [
+            "APP_ENV=production",
+            "INTERNAL_API={{PREFIX}}/v1",
+            "SERVICE_TOKEN={{CANARY_TOKEN}}"
+          ]
+        },
+        {
+          "id": "git-config",
+          "path": "/.git/config",
+          "method": "GET",
+          "status": 200,
+          "canary": {
+            "inject": true,
+            "placeholder": "{{CANARY_TOKEN}}"
+          },
+          "body_lines": [
+            "[core]",
+            "  bare = false",
+            "[http]",
+            "  extraHeader = Authorization: Bearer {{CANARY_TOKEN}}",
+            "[remote \"origin\"]",
+            "  url = https://{{HOST}}{{PREFIX}}/repo.git"
+          ]
+        }
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app-with-decoymesh
+  labels:
+    app: app-with-decoymesh
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: app-with-decoymesh
+  template:
+    metadata:
+      labels:
+        app: app-with-decoymesh
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: ghcr.io/your-org/your-app:1.0.0
+          ports:
+            - name: http
+              containerPort: 3000
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+        - name: decoymesh
+          image: ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.6.0
+          ports:
+            - name: decoy
+              containerPort: 8080
+          env:
+            - name: LISTEN_ADDR
+              value: "127.0.0.1:8080"
+            - name: LURES_CONFIG
+              value: "/etc/decoymesh/lures.json"
+            - name: DECOY_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: decoymesh-secrets
+                  key: DECOY_SECRET
+            - name: EDGE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: decoymesh-secrets
+                  key: EDGE_KEY
+            - name: WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: decoymesh-secrets
+                  key: WEBHOOK_URL
+                  optional: true
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 2
+            periodSeconds: 5
+            timeoutSeconds: 2
+          volumeMounts:
+            - name: lures-config
+              mountPath: /etc/decoymesh
+              readOnly: true
+      volumes:
+        - name: lures-config
+          configMap:
+            name: decoymesh-lures
+            defaultMode: 0440

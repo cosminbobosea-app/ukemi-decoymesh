@@ -127,75 +127,40 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]string{"access_token": s.keys.mint(3, now)})
 }
 
-func nginxLocationBody(shadow, intercept bool) string {
-	if shadow {
-		return "        access_log /var/log/nginx/decoy_shadow.log combined;\n        proxy_pass http://app;\n        proxy_set_header Host $host;\n    }\n"
+func selectProxyMode(nginx, caddy, traefik bool) (string, error) {
+	n := 0
+	mode := ""
+	if nginx {
+		n++
+		mode = "nginx"
 	}
-	ic := ""
-	if intercept {
-		ic = "        proxy_intercept_errors on;\n"
+	if caddy {
+		n++
+		mode = "caddy"
 	}
-	return "        limit_req zone=decoy burst=20 nodelay;\n        limit_req_status 429;\n        client_max_body_size 4k;\n" + ic +
-		"        error_page 429 = @devnull;   # excess decoy traffic: static Nginx response\n        error_page 502 503 504 = @app;   # sidecar down: fall back to app\n" +
-		"        proxy_pass http://decoy;\n        proxy_set_header Host $host;\n        proxy_set_header Cookie \"\";\n        proxy_set_header X-Real-IP $remote_addr;\n" +
-		"        proxy_set_header X-Edge-Key \"${EDGE_KEY}\";\n        proxy_connect_timeout 1s;\n        proxy_read_timeout 5s;\n    }\n"
-}
-
-// nginxConf: in shadow mode routes still go to the app; only status is logged.
-func nginxConf(prefix string, shadow bool) string {
-	return nginxConfWithPrefixes([]string{prefix}, shadow)
-}
-
-func nginxConfWithPrefixes(prefixes []string, shadow bool) string {
-	loc := fmt.Sprintf("    location ~ ^(/\\.env$|/\\.git/config$|%s/) {\n%s", strings.Join(prefixes, "/|"), nginxLocationBody(shadow, false))
-	devnull := ""
-	if !shadow {
-		devnull = "    location @devnull { default_type application/json; return 429 '{\"status\":\"rate_limited\",\"items\":[]}'; }\n"
+	if traefik {
+		n++
+		mode = "traefik"
 	}
-	return "limit_req_zone $binary_remote_addr zone=decoy:10m rate=5r/s;\nupstream app   { server ${APP_ADDR}; }\nupstream decoy { server ${DECOY_ADDR}; }\nserver {\n    listen ${LISTEN_PORT};\n    location / { proxy_pass http://app; proxy_set_header Host $host; }\n    location @app { proxy_pass http://app; proxy_set_header Host $host; }\n" + devnull + loc + "}\n"
-}
-
-// RenderNginxConf renders Nginx config; nil cfg preserves v1.0-v1.3 output verbatim.
-func RenderNginxConf(prefix string, cfg *LuresConfig, shadow bool) (string, error) {
-	return renderNginxConfWithPrefixes([]string{prefix}, cfg, shadow)
-}
-
-func renderNginxConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow bool) (string, error) {
-	if len(prefixes) == 0 {
-		return "", fmt.Errorf("at least one internal prefix is required")
+	if n > 1 {
+		return "", fmt.Errorf("flags -nginx, -caddy, and -traefik are mutually exclusive")
 	}
-	if cfg == nil {
-		return nginxConfWithPrefixes(prefixes, shadow), nil
-	}
-	if err := cfg.Validate(); err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	hdr := "upstream app   { server ${APP_ADDR}; }\nserver {\n    listen ${LISTEN_PORT};\n    location / { proxy_pass http://app; proxy_set_header Host $host; }\n    location @app { proxy_pass http://app; proxy_set_header Host $host; }\n"
-	if !shadow {
-		hdr = "limit_req_zone $binary_remote_addr zone=decoy:10m rate=5r/s;\nupstream decoy { server ${DECOY_ADDR}; }\n" + hdr +
-			"    location @devnull { default_type application/json; return 429 '{\"status\":\"rate_limited\",\"items\":[]}'; }\n"
-	}
-	b.WriteString(hdr)
-	body := nginxLocationBody(shadow, true)
-	for _, p := range cfg.UniquePaths() {
-		if !hasAnyPrefix(p, prefixes) {
-			fmt.Fprintf(&b, "    location = %s {\n%s", p, body)
-		}
-	}
-	for _, pref := range prefixes {
-		fmt.Fprintf(&b, "    location ^~ %s/ {\n%s", pref, body)
-	}
-	b.WriteString("}\n")
-	return b.String(), nil
+	return mode, nil
 }
 
 func main() {
-	gen, shadow := flag.Bool("nginx", false, "print the Nginx template and exit"), flag.Bool("shadow", false, "with -nginx: observation mode")
+	genNginx := flag.Bool("nginx", false, "print the Nginx template and exit")
+	genCaddy := flag.Bool("caddy", false, "print the Caddyfile template and exit")
+	genTraefik := flag.Bool("traefik", false, "print the Traefik v3 dynamic YAML template and exit")
+	shadow := flag.Bool("shadow", false, "with -nginx, -caddy, or -traefik: observation mode")
 	showVer, health := flag.Bool("version", false, "print version and exit"), flag.Bool("healthcheck", false, "probe local /healthz endpoint and exit")
 	flag.Parse()
 	if handleMetaFlags(*showVer, *health) {
 		return
+	}
+	proxyMode, err := selectProxyMode(*genNginx, *genCaddy, *genTraefik)
+	if err != nil {
+		log.Fatal(err)
 	}
 	secret, prevSecret := os.Getenv("DECOY_SECRET"), os.Getenv("DECOY_SECRET_PREVIOUS")
 	if len(secret) < 32 {
@@ -206,14 +171,21 @@ func main() {
 	}
 	var cfg *LuresConfig
 	if p := os.Getenv("LURES_CONFIG"); p != "" {
-		var err error
 		if cfg, err = LoadLuresConfig(p); err != nil {
 			log.Fatalf("LURES_CONFIG: %v", err)
 		}
 	}
 	keys := keyring{secret: []byte(secret), prevSecret: []byte(prevSecret), maxAgeDays: cfg.CanaryMaxAgeDays()}
-	if *gen {
-		out, err := renderNginxConfWithPrefixes(keys.prefixes(), cfg, *shadow)
+	if proxyMode != "" {
+		var out string
+		switch proxyMode {
+		case "nginx":
+			out, err = renderNginxConfWithPrefixes(keys.prefixes(), cfg, *shadow)
+		case "caddy":
+			out, err = renderCaddyConfWithPrefixes(keys.prefixes(), cfg, *shadow)
+		case "traefik":
+			out, err = renderTraefikConfWithPrefixes(keys.prefixes(), cfg, *shadow)
+		}
 		if err != nil {
 			log.Fatalf("LURES_CONFIG: %v", err)
 		}
