@@ -25,3 +25,4 @@ vite.config.ts
 .ai-architect/
 docs/*
 !docs/V1_4_PLAN.md
+!docs/V1_5_PLAN.md
