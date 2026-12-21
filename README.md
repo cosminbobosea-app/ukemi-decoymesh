@@ -70,6 +70,8 @@ export DECOY_SECRET="$(openssl rand -hex 32)"
 export EDGE_KEY="$(openssl rand -hex 32)"
 export LISTEN_ADDR="127.0.0.1:8080"
 export WEBHOOK_URL="https://your-siem.example/hooks/decoymesh"
+# Optional: defaults to built-in /.env and /.git/config when unset
+export LURES_CONFIG="../lures.example.json"
 ```
 
 ### 3. Validate Routes in Shadow Mode (Recommended First)
@@ -93,13 +95,27 @@ nginx -t && nginx -s reload
 
 *(Protect the rendered Nginx config file: it contains `EDGE_KEY`.)*
 
-### 5. Run Tests, Benchmarks, and End-to-End Verification
+### 5. Custom Lures (`lures.json`)
+
+By default, DecoyMesh serves built-in `/.env`, `/.git/config`, and `/mesh-<8-hex>/*` lures. To customize decoy routes without recompiling, copy `lures.example.json` and point `LURES_CONFIG` to it:
+
+```bash
+cp lures.example.json lures.json
+export LURES_CONFIG="$(pwd)/lures.json"
+./dm
+```
+
+- **Schema (`lures.example.json`):** Each lure defines `id`, `path`, `method`, `status`, optional `content_type`, `body_lines` (joined with `\n`), and `canary` (`inject` + `placeholder`, e.g. `{{CANARY_TOKEN}}`).
+- **Strict decoding:** Uses Go stdlib `encoding/json` with `DisallowUnknownFields()` and rejects any trailing non-whitespace data after the root JSON object.
+- **Fail-fast validation:** Startup exits non-zero on invalid `version`, empty `lures`, duplicate `id` or `method + path`, path traversal (`..`), query strings (`?`), invalid methods/statuses, bodies exceeding `64 KiB` per lure, missing canary placeholders, or more than `252` custom lures (`maxCustomLures = 252`). Configured `HEAD` lures send headers and status without writing a body, and lures omitting `content_type` (with empty `defaults.content_type`) fall back to `text/plain; charset=utf-8`. Make sure custom paths are also routed through Nginx after shadow-mode verification.
+
+### 6. Run Tests, Benchmarks, and End-to-End Verification
 
 ```bash
 cd dm
 gofmt -l .
 go vet ./...
-go test -v ./...
+go test -race -v ./...
 go test -bench=BenchmarkLab -benchmem -run=^$ ./...
 go build -o dm . && bash e2e.sh
 rm -f dm
@@ -108,7 +124,7 @@ rm -f dm
 ## Honest Limitations
 
 - **Not a WAF or anti-DDoS:** DecoyMesh provides high-signal tripwire detection and bounded diversion on decoy routes; it does not replace patching vulnerabilities or edge DDoS mitigation.
-- **Fingerprinting & evasion:** Open-source defaults can be recognized and skipped by informed attackers. Always set unique `DECOY_SECRET` and `EDGE_KEY` per installation (which randomizes the `/mesh-<8-hex>/` prefix). Customizable YAML templates and candidate routes (`/.aws/credentials`, `/actuator/env`, `/wp-login.php`, gated by shadow mode) are planned next.
+- **Fingerprinting & evasion:** Open-source defaults can be recognized and skipped by informed attackers. Always set unique `DECOY_SECRET` and `EDGE_KEY` per installation (which randomizes the `/mesh-<8-hex>/` prefix). Customizable JSON lure templates (`lures.json` via `LURES_CONFIG` using Go stdlib `encoding/json`) are now supported; candidate routes (`/.aws/credentials`, `/actuator/env`, `/wp-login.php`, gated by shadow mode) are planned next.
 - **Cautious agents:** As shown in the lab comparison, an agent with abandonment heuristics exits after 1–2 large pages; attacks that never touch decoy routes are unaffected.
 - **Strict v1.0 boundaries:** No runtime LLM, no Proof-of-Work, no prompt injection, no tarpit in early stages, and zero actions against attacker infrastructure.
 

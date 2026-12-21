@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "defaults": {
+    "content_type": "text/plain; charset=utf-8",
+    "canary_ttl_hours": 720,
+    "labyrinth_depth_cap": 20
+  },
+  "lures": [
+    {
+      "id": "env-prod",
+      "path": "/.env",
+      "method": "GET",
+      "status": 200,
+      "content_type": "text/plain; charset=utf-8",
+      "canary": {
+        "inject": true,
+        "placeholder": "{{CANARY_TOKEN}}"
+      },
+      "body_lines": [
+        "APP_ENV=production",
+        "API_KEY=sk_live_{{CANARY_TOKEN}}",
+        "DB_HOST=10.0.14.22"
+      ]
+    },
+    {
+      "id": "git-config",
+      "path": "/.git/config",
+      "method": "GET",
+      "status": 200,
+      "canary": {
+        "inject": true,
+        "placeholder": "{{CANARY_TOKEN}}"
+      },
+      "body_lines": [
+        "[core]",
+        "\trepositoryformatversion = 0",
+        "[remote \"origin\"]",
+        "\turl = https://ci:{{CANARY_TOKEN}}@git.internal/app.git"
+      ]
+    }
+  ]
+}

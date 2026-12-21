@@ -1,0 +1,234 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+const (
+	maxLureBodyBytes = 64 * 1024
+	maxCustomLures   = 252 // byte codes 4..255 (1=env, 2=git-config, 3=mesh-api)
+)
+
+// LuresConfig defines the top-level JSON schema for dynamic decoy lures.
+type LuresConfig struct {
+	Version  int          `json:"version"`
+	Defaults LureDefaults `json:"defaults"`
+	Lures    []LureDef    `json:"lures"`
+}
+
+// LureDefaults holds default properties inherited by individual lures.
+type LureDefaults struct {
+	ContentType       string `json:"content_type"`
+	CanaryTTLHours    int    `json:"canary_ttl_hours"`
+	LabyrinthDepthCap int    `json:"labyrinth_depth_cap"`
+}
+
+// LureDef describes a single explicit decoy HTTP endpoint.
+type LureDef struct {
+	ID          string       `json:"id"`
+	Path        string       `json:"path"`
+	Method      string       `json:"method"`
+	Status      int          `json:"status"`
+	ContentType string       `json:"content_type"`
+	Canary      CanaryConfig `json:"canary"`
+	BodyLines   []string     `json:"body_lines"`
+}
+
+// CanaryConfig controls optional canary token injection into a lure body.
+type CanaryConfig struct {
+	Inject      bool   `json:"inject"`
+	Placeholder string `json:"placeholder"`
+}
+
+// LoadLuresConfig strictly decodes and validates a lures JSON configuration file.
+func LoadLuresConfig(path string) (*LuresConfig, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open lures config: %w", err)
+	}
+	defer f.Close()
+
+	dec := json.NewDecoder(f)
+	dec.DisallowUnknownFields()
+
+	var cfg LuresConfig
+	if err := dec.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("decode lures config: %w", err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return nil, errors.New("decode lures config: unexpected trailing data")
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// Validate enforces fail-fast invariants and inherits default ContentType.
+func (c *LuresConfig) Validate() error {
+	if c == nil {
+		return errors.New("lures config is nil")
+	}
+	if c.Version != 1 {
+		return fmt.Errorf("unsupported lures config version: %d", c.Version)
+	}
+	if len(c.Lures) == 0 {
+		return errors.New("lures config must define at least one lure")
+	}
+	seenID := make(map[string]struct{}, len(c.Lures))
+	seenRoute := make(map[string]struct{}, len(c.Lures))
+	var hasEnv, hasGit bool
+	customCount := 0
+
+	for i := range c.Lures {
+		l := &c.Lures[i]
+		if err := validateLure(l, c.Defaults.ContentType, seenID, seenRoute); err != nil {
+			return err
+		}
+		if l.Path == "/.env" && !hasEnv {
+			hasEnv = true
+		} else if l.Path == "/.git/config" && !hasGit {
+			hasGit = true
+		} else {
+			customCount++
+			if customCount > maxCustomLures {
+				return fmt.Errorf("too many custom lures: maximum %d supported", maxCustomLures)
+			}
+		}
+	}
+	return nil
+}
+
+func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]struct{}) error {
+	if l.ID == "" {
+		return errors.New("lure id must not be empty")
+	}
+	if _, dup := seenID[l.ID]; dup {
+		return fmt.Errorf("duplicate lure id: %q", l.ID)
+	}
+	seenID[l.ID] = struct{}{}
+
+	if l.Method != "GET" && l.Method != "HEAD" && l.Method != "POST" {
+		return fmt.Errorf("lure %q: invalid method %q", l.ID, l.Method)
+	}
+	if !strings.HasPrefix(l.Path, "/") || strings.Contains(l.Path, "..") || strings.Contains(l.Path, "?") {
+		return fmt.Errorf("lure %q: invalid path %q", l.ID, l.Path)
+	}
+	key := l.Method + " " + l.Path
+	if _, dup := seenRoute[key]; dup {
+		return fmt.Errorf("duplicate lure route: %q", key)
+	}
+	seenRoute[key] = struct{}{}
+
+	if l.Status < 200 || l.Status > 599 {
+		return fmt.Errorf("lure %q: status %d out of range 200..599", l.ID, l.Status)
+	}
+	if len(l.BodyLines) == 0 {
+		return fmt.Errorf("lure %q: body_lines must not be empty", l.ID)
+	}
+	joined := strings.Join(l.BodyLines, "\n")
+	if len(joined) > maxLureBodyBytes {
+		return fmt.Errorf("lure %q: body exceeds %d bytes", l.ID, maxLureBodyBytes)
+	}
+	if l.ContentType == "" {
+		l.ContentType = defaultCT
+	}
+	if l.Canary.Inject {
+		if l.Canary.Placeholder == "" {
+			return fmt.Errorf("lure %q: canary.placeholder must not be empty when inject is true", l.ID)
+		}
+		if !strings.Contains(joined, l.Canary.Placeholder) {
+			return fmt.Errorf("lure %q: canary.placeholder %q not found in body_lines", l.ID, l.Canary.Placeholder)
+		}
+	}
+	return nil
+}
+
+// RenderBody joins BodyLines with "\n" and injects token when enabled.
+func (l LureDef) RenderBody(token string) string {
+	body := strings.Join(l.BodyLines, "\n")
+	if l.Canary.Inject {
+		body = strings.ReplaceAll(body, l.Canary.Placeholder, token)
+	}
+	return body
+}
+
+// DefaultLuresConfig returns the built-in /.env and /.git/config lures.
+func DefaultLuresConfig() *LuresConfig {
+	return &LuresConfig{
+		Version: 1,
+		Defaults: LureDefaults{
+			ContentType:       "text/plain",
+			CanaryTTLHours:    720,
+			LabyrinthDepthCap: 20,
+		},
+		Lures: []LureDef{
+			{
+				ID:          "env",
+				Path:        "/.env",
+				Method:      "GET",
+				Status:      200,
+				ContentType: "text/plain",
+				Canary:      CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"},
+				BodyLines:   []string{"INTERNAL_API={{PREFIX}}/v1", "SERVICE_TOKEN={{CANARY_TOKEN}}"},
+			},
+			{
+				ID:          "git-config",
+				Path:        "/.git/config",
+				Method:      "GET",
+				Status:      200,
+				ContentType: "text/plain",
+				Canary:      CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"},
+				BodyLines: []string{
+					"[core]",
+					"\tbare = false",
+					"[http]",
+					"\textraHeader = Authorization: Bearer {{CANARY_TOKEN}}",
+					"[remote \"origin\"]",
+					"\turl = https://{{HOST}}{{PREFIX}}/repo.git",
+				},
+			},
+		},
+	}
+}
+
+type compiledLures struct {
+	byRoute map[string]LureDef
+	codes   map[string]byte
+	names   map[byte]string
+}
+
+func compileLures(cfg *LuresConfig) compiledLures {
+	if cfg == nil {
+		cfg = DefaultLuresConfig()
+	}
+	res := compiledLures{
+		byRoute: make(map[string]LureDef, len(cfg.Lures)),
+		codes:   make(map[string]byte, len(cfg.Lures)),
+		names:   map[byte]string{1: "env", 2: "git-config", 3: "mesh-api"},
+	}
+	var hasEnv, hasGit bool
+	nextCode := byte(4)
+	for _, l := range cfg.Lures {
+		key := l.Method + " " + l.Path
+		res.byRoute[key] = l
+		var code byte
+		if l.Path == "/.env" && !hasEnv {
+			code, hasEnv = 1, true
+		} else if l.Path == "/.git/config" && !hasGit {
+			code, hasGit = 2, true
+		} else {
+			code = nextCode
+			nextCode++
+		}
+		res.codes[key] = code
+		res.names[code] = l.ID
+	}
+	return res
+}
