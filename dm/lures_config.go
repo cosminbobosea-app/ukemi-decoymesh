@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -117,7 +119,7 @@ func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]str
 	if l.Method != "GET" && l.Method != "HEAD" && l.Method != "POST" {
 		return fmt.Errorf("lure %q: invalid method %q", l.ID, l.Method)
 	}
-	if !strings.HasPrefix(l.Path, "/") || strings.Contains(l.Path, "..") || strings.Contains(l.Path, "?") {
+	if !strings.HasPrefix(l.Path, "/") || strings.Contains(l.Path, "..") || strings.Contains(l.Path, "?") || hasUnsafeNginxChar(l.Path) {
 		return fmt.Errorf("lure %q: invalid path %q", l.ID, l.Path)
 	}
 	key := l.Method + " " + l.Path
@@ -150,6 +152,32 @@ func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]str
 	return nil
 }
 
+func hasUnsafeNginxChar(p string) bool {
+	for _, r := range p {
+		if unicode.IsSpace(r) || strings.ContainsRune(";{}\"'\\$", r) {
+			return true
+		}
+	}
+	return false
+}
+
+// UniquePaths returns deduplicated lure paths sorted alphabetically.
+func (c *LuresConfig) UniquePaths() []string {
+	if c == nil || len(c.Lures) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(c.Lures))
+	paths := make([]string, 0, len(c.Lures))
+	for _, l := range c.Lures {
+		if _, ok := seen[l.Path]; !ok {
+			seen[l.Path] = struct{}{}
+			paths = append(paths, l.Path)
+		}
+	}
+	sort.Strings(paths)
+	return paths
+}
+
 // RenderBody joins BodyLines with "\n" and injects token when enabled.
 func (l LureDef) RenderBody(token string) string {
 	body := strings.Join(l.BodyLines, "\n")
@@ -162,36 +190,21 @@ func (l LureDef) RenderBody(token string) string {
 // DefaultLuresConfig returns the built-in /.env and /.git/config lures.
 func DefaultLuresConfig() *LuresConfig {
 	return &LuresConfig{
-		Version: 1,
-		Defaults: LureDefaults{
-			ContentType:       "text/plain",
-			CanaryTTLHours:    720,
-			LabyrinthDepthCap: 20,
-		},
+		Version:  1,
+		Defaults: LureDefaults{ContentType: "text/plain", CanaryTTLHours: 720, LabyrinthDepthCap: 20},
 		Lures: []LureDef{
 			{
-				ID:          "env",
-				Path:        "/.env",
-				Method:      "GET",
-				Status:      200,
-				ContentType: "text/plain",
-				Canary:      CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"},
-				BodyLines:   []string{"INTERNAL_API={{PREFIX}}/v1", "SERVICE_TOKEN={{CANARY_TOKEN}}"},
+				ID: "env", Path: "/.env", Method: "GET", Status: 200, ContentType: "text/plain",
+				Canary:    CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"},
+				BodyLines: []string{"INTERNAL_API={{PREFIX}}/v1", "SERVICE_TOKEN={{CANARY_TOKEN}}"},
 			},
 			{
-				ID:          "git-config",
-				Path:        "/.git/config",
-				Method:      "GET",
-				Status:      200,
-				ContentType: "text/plain",
-				Canary:      CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"},
+				ID: "git-config", Path: "/.git/config", Method: "GET", Status: 200, ContentType: "text/plain",
+				Canary: CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"},
 				BodyLines: []string{
-					"[core]",
-					"\tbare = false",
-					"[http]",
+					"[core]", "\tbare = false", "[http]",
 					"\textraHeader = Authorization: Bearer {{CANARY_TOKEN}}",
-					"[remote \"origin\"]",
-					"\turl = https://{{HOST}}{{PREFIX}}/repo.git",
+					"[remote \"origin\"]", "\turl = https://{{HOST}}{{PREFIX}}/repo.git",
 				},
 			},
 		},

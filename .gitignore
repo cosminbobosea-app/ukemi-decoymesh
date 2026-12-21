@@ -23,4 +23,5 @@ bun.lock
 tsconfig.json
 vite.config.ts
 .ai-architect/
-docs/
+docs/*
+!docs/V1_4_PLAN.md
