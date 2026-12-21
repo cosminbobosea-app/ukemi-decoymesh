@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| 1.3.x | Yes |
-| < 1.3.0 | No (upgrade to latest release) |
+| 1.6.x (latest `v1.6.1`) | Yes |
+| < 1.6.1 | No — upgrade to `v1.6.1` |
 
 ## Defensive Scope
 
@@ -33,12 +33,12 @@ We aim to acknowledge reports within 72 hours and coordinate a fix before public
 
 The service refuses to start unless both `DECOY_SECRET` and `EDGE_KEY` are explicitly provided and at least 32 characters long. Generate cryptographically random values unique to every installation. Never commit secrets to version control.
 
-### Protecting the Generated Nginx Configuration
+### Protecting Rendered Proxy Configurations
 
-Running `./dm -nginx | envsubst` writes `EDGE_KEY` into the rendered Nginx configuration (`proxy_set_header X-Edge-Key "..."`). Treat the rendered configuration file as a secret:
+Rendering Nginx, Caddy, or Traefik templates with environment expansion (`./dm -nginx | envsubst`, `./dm -caddy`, or `./dm -traefik`) embeds or references `EDGE_KEY` (`X-Edge-Key`). Treat any rendered proxy configuration file containing an expanded `EDGE_KEY` value as a secret:
 
-- Set strict filesystem permissions (`chmod 600`, owned by the Nginx configuration user).
-- Never commit rendered `.conf` files to Git or expose them in container images.
+- Set strict filesystem permissions (`chmod 600`, owned by the reverse-proxy service user).
+- Never commit rendered proxy configuration files (`.conf`, `Caddyfile`, or dynamic `.yml` with expanded secrets) to Git or bake them into container images.
 
 ### Process & Network Isolation
 

@@ -101,8 +101,8 @@ docker pull ghcr.io/cosminbobosea-app/ukemi-decoymesh:latest
 Static cross-compiled binaries (`linux`/`darwin`, `amd64`/`arm64`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/cosminbobosea-app/ukemi-decoymesh/releases). Verify SLSA build provenance for release binaries and container images with the GitHub CLI:
 
 ```bash
-gh attestation verify dm_v1.6.0_linux_amd64 --owner cosminbobosea-app
-gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.6.0 --owner cosminbobosea-app
+gh attestation verify dm_v1.6.1_linux_amd64 --owner cosminbobosea-app
+gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.6.1 --owner cosminbobosea-app
 ```
 
 Useful runtime flags (both evaluated before secret checks):
@@ -201,7 +201,7 @@ Proxy generation flags (`-nginx`, `-caddy`, `-traefik`) are mutually exclusive a
 ./dm -traefik > decoy.yml
 ```
 
-For Kubernetes deployments, see the hardened multi-container Pod sidecar manifest in [`examples/k8s/deployment-sidecar.yaml`](examples/k8s/deployment-sidecar.yaml) and setup guide in [`examples/k8s/README.md`](examples/k8s/README.md) (`readOnlyRootFilesystem: true`, `runAsNonRoot: true`, `runAsUser: 65532`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, and `/healthz` probes).
+For Kubernetes deployments, see the hardened multi-container Pod sidecar manifest in [`examples/k8s/deployment-sidecar.yaml`](examples/k8s/deployment-sidecar.yaml) and setup guide in [`examples/k8s/README.md`](examples/k8s/README.md) (`readOnlyRootFilesystem: true`, `runAsNonRoot: true`, `runAsUser: 65532`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, and `exec ["/dm", "-healthcheck"]` loopback probes).
 
 ### 8. Optional Prometheus `/metrics` & SOC/SIEM Integrations
 
@@ -244,10 +244,10 @@ The initial v1.4 community roadmap items ([#1](https://github.com/cosminbobosea-
 
 Contributions are welcome within the zero-dependency Go stdlib and defensive-only scope. Next wave of scoped community contribution ideas:
 
-- **Grafana dashboard JSON** for `decoymesh_*` Prometheus metrics (hits, confirmed `canary_replay` rate, labyrinth bytes vs. `8 MiB/min` budget, and alert delivery/drop ratios).
-- **Kubernetes Helm chart** wrapping [`examples/k8s/deployment-sidecar.yaml`](examples/k8s/deployment-sidecar.yaml) with configurable `lures.json` values, optional `ServiceMonitor`, and strict PodSecurity defaults.
-- **Envoy and HAProxy proxy generators / templates** preserving exact decoy path matching, static `429` handling, fail-open outage fallback, and `-shadow` observation mode.
-- **OTLP / SIEM webhook relay adapter** forwarding verified `canary_replay` events into OpenTelemetry log pipelines without modifying `dm/alerts.go`.
+- **Grafana dashboard JSON** ([#5](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/5)): dashboard for `decoymesh_*` Prometheus metrics (hits, confirmed `canary_replay` rate, labyrinth bytes vs. `8 MiB/min` budget, and alert delivery/drop ratios).
+- **Kubernetes Helm chart** ([#6](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/6)): wraps [`examples/k8s/deployment-sidecar.yaml`](examples/k8s/deployment-sidecar.yaml) with configurable `lures.json` values, optional `ServiceMonitor`, and strict PodSecurity defaults.
+- **Envoy and HAProxy reverse-proxy configs** ([#7](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/7)): exact decoy path matching, static `429` handling, fail-open outage fallback, and `-shadow` observation mode.
+- **OpenTelemetry (OTLP) webhook relay** ([#8](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/8)): forwards verified `canary_replay` events into OpenTelemetry log pipelines without modifying `dm/alerts.go`.
 
 Before contributing, review [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), and [ACCESSIBILITY.md](ACCESSIBILITY.md).
 

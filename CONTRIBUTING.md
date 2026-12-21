@@ -8,10 +8,10 @@ Thank you for your interest in contributing to **Ukemi - DecoyMesh**. Every cont
 
 If you are looking for a concrete place to start, see our scoped starter issues:
 
-- [#1 — Caddy and Traefik reverse-proxy configs](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/1)
-- [#2 — Optional loopback-only Prometheus `/metrics` endpoint](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/2)
-- [#3 — Fail2ban / CrowdSec parser for `canary_replay` events](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/3)
-- [#4 — Slack, Discord, and Wazuh webhook payload templates](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/4)
+- [#5 — Grafana dashboard JSON for Prometheus `/metrics`](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/5)
+- [#6 — Helm chart for hardened DecoyMesh sidecar deployment](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/6)
+- [#7 — Envoy and HAProxy reverse-proxy configs](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/7)
+- [#8 — OpenTelemetry (OTLP) webhook relay example](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/8)
 
 ## Project Invariants (Required for Every PR)
 
