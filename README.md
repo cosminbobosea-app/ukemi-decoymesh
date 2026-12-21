@@ -5,7 +5,8 @@
 [![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white)](dm/go.mod)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20%28stdlib%20only%29-brightgreen)](dm/go.mod)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
-![Ukemi - DecoyMesh v1.7.1 live terminal demo: real route 200 OK, /.env HMAC canary mint, confirmed canary_replay webhook alert + AES-256-GCM labyrinth node, and static 429 @devnull burst handling](examples/demo/demo.gif)
+![Ukemi - DecoyMesh demo: catches attackers and AI agents replaying fake keys with zero-false-positive alerts and a fake API labyrinth while real users stay untouched](examples/demo/demo.gif)
+
 Out-of-band deception, cryptographic canary tripwire, and asymmetric cost engine for APIs and autonomous AI agents.
 
 Ukemi - DecoyMesh runs as a lightweight sidecar next to your real application using **only the Go standard library** (zero external dependencies) with native templates for **Nginx, Caddy, Traefik**, and a hardened **Kubernetes** sidecar manifest. It handles only explicit decoy routes that legitimate clients never call, mints verifiable HMAC canary tokens, alerts on confirmed replay, exposes optional loopback-only Prometheus `/metrics`, ships with SLSA build provenance and container SBOMs, and diverts persistent agents into a bounded deterministic labyrinth while keeping real application traffic untouched.
@@ -260,6 +261,8 @@ Metrics use pre-registered, strictly bounded lure and seeded-source labels (`dec
 For downstream SOC alerting and automated banning without modifying `dm/alerts.go`:
 
 - **Slack, Discord & Wazuh webhook relay:** [`examples/webhooks/README.md`](examples/webhooks/README.md) (Python 3 stdlib-only Slack Block Kit, Discord Embeds, and Wazuh JSON relay).
+- **OpenTelemetry (OTLP/HTTP) log relay:** [`examples/webhooks/otlp/README.md`](examples/webhooks/otlp/README.md) (Python 3 stdlib-only OTLP/HTTP JSON log relay, contributed in [#9](https://github.com/cosminbobosea-app/ukemi-decoymesh/pull/9)).
+- **HMAC-verified containment receiver:** [`examples/webhooks/containment.py`](examples/webhooks/containment.py) (verifies `X-DecoyMesh-Signature` over exact raw body bytes with a 300s replay window).
 - **Fail2ban & CrowdSec parsers:** [`examples/integrations/README.md`](examples/integrations/README.md) (explicitly respects the privacy boundary: `dm` `stdout` logs daily-rotating `ip_hash` pseudonyms only, so IP-banning filters consume webhook relay logs carrying raw client IPs).
 
 ### 10. Run Tests, Benchmarks, and End-to-End Verification
@@ -284,14 +287,13 @@ rm -f dm
 
 ## Roadmap & Good First Issues
 
-The initial v1.4 community roadmap items ([#1](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/1) Caddy/Traefik, [#2](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/2) Prometheus `/metrics`, [#3](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/3) Fail2ban/CrowdSec, and [#4](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/4) Slack/Discord/Wazuh) shipped in `v1.6.0`.
+The initial v1.4 community roadmap items ([#1](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/1) Caddy/Traefik, [#2](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/2) Prometheus `/metrics`, [#3](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/3) Fail2ban/CrowdSec, and [#4](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/4) Slack/Discord/Wazuh) shipped in `v1.6.0`, and [#8](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/8) (OpenTelemetry OTLP webhook relay) shipped in `v1.8.0` ([#9](https://github.com/cosminbobosea-app/ukemi-decoymesh/pull/9)).
 
-Contributions are welcome within the zero-dependency Go stdlib and defensive-only scope. Next wave of scoped community contribution ideas:
+Contributions are welcome within the zero-dependency Go stdlib and defensive-only scope. Open scoped community contribution ideas:
 
 - **Grafana dashboard JSON** ([#5](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/5)): dashboard for `decoymesh_*` Prometheus metrics (hits, confirmed `canary_replay` rate, labyrinth bytes vs. `8 MiB/min` budget, and alert delivery/drop ratios).
 - **Kubernetes Helm chart** ([#6](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/6)): wraps [`examples/k8s/deployment-sidecar.yaml`](examples/k8s/deployment-sidecar.yaml) with configurable `lures.json` values, optional `ServiceMonitor`, and strict PodSecurity defaults.
 - **Envoy and HAProxy reverse-proxy configs** ([#7](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/7)): exact decoy path matching, static `429` handling, fail-open outage fallback, and `-shadow` observation mode.
-- **OpenTelemetry (OTLP) webhook relay** ([#8](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/8)): forwards verified `canary_replay` events into OpenTelemetry log pipelines without modifying `dm/alerts.go`.
 
 Before contributing, review [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), and [ACCESSIBILITY.md](ACCESSIBILITY.md).
 

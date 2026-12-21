@@ -11,7 +11,8 @@ If you are looking for a concrete place to start, see our scoped starter issues:
 - [#5 — Grafana dashboard JSON for Prometheus `/metrics`](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/5)
 - [#6 — Helm chart for hardened DecoyMesh sidecar deployment](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/6)
 - [#7 — Envoy and HAProxy reverse-proxy configs](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/7)
-- [#8 — OpenTelemetry (OTLP) webhook relay example](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/8)
+
+Previously shipped: [#8 — OpenTelemetry (OTLP) webhook relay example](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/8) shipped in `v1.8.0` ([#9](https://github.com/cosminbobosea-app/ukemi-decoymesh/pull/9)).
 
 ## Project Invariants (Required for Every PR)
 
