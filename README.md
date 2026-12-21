@@ -5,7 +5,7 @@
 [![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white)](dm/go.mod)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20%28stdlib%20only%29-brightgreen)](dm/go.mod)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
-
+![Ukemi - DecoyMesh v1.7.1 live terminal demo: real route 200 OK, /.env HMAC canary mint, confirmed canary_replay webhook alert + AES-256-GCM labyrinth node, and static 429 @devnull burst handling](examples/demo/demo.gif)
 Out-of-band deception, cryptographic canary tripwire, and asymmetric cost engine for APIs and autonomous AI agents.
 
 Ukemi - DecoyMesh runs as a lightweight sidecar next to your real application using **only the Go standard library** (zero external dependencies) with native templates for **Nginx, Caddy, Traefik**, and a hardened **Kubernetes** sidecar manifest. It handles only explicit decoy routes that legitimate clients never call, mints verifiable HMAC canary tokens, alerts on confirmed replay, exposes optional loopback-only Prometheus `/metrics`, ships with SLSA build provenance and container SBOMs, and diverts persistent agents into a bounded deterministic labyrinth while keeping real application traffic untouched.
