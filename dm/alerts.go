@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"container/list"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -153,8 +154,27 @@ func (g *aggregator) flush(now time.Time) {
 	}
 }
 
+// flushPending drains all remaining summary entries and suppressed drop logs on shutdown.
+func (g *aggregator) flushPending(now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for el := g.lru.Front(); el != nil; {
+		next := el.Next()
+		g.remove(el, now)
+		el = next
+	}
+	if g.droppedAlerts > 0 {
+		g.flushDrops(now)
+	}
+}
+
 func (g *aggregator) deliver(url string) {
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := &http.Client{
+		Timeout: 3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 	for a := range g.out {
 		if url == "" {
 			continue
@@ -165,6 +185,7 @@ func (g *aggregator) deliver(url string) {
 			slog.Error("webhook_failed", "canary_id", a.Canary)
 			continue
 		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 		res.Body.Close()
 		if res.StatusCode >= 300 {
 			slog.Error("webhook_failed", "status", res.StatusCode)

@@ -35,6 +35,13 @@ def validate_loopback_url(raw_url: str, flag_name: str) -> str:
     return raw_url.rstrip("/")
 
 
+def validate_http_url(raw_url: str, flag_name: str) -> str:
+    parsed = urllib.parse.urlparse(raw_url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"{flag_name} must use http or https with a valid hostname; got {raw_url!r}")
+    return raw_url
+
+
 def clamp_steps(n: int) -> int:
     return max(1, min(MAX_STEPS_LIMIT, n))
 
@@ -260,7 +267,12 @@ def main() -> int:
         if not args.llm_url or not args.model:
             print("error: --mode llm requires both --llm-url and --model", file=sys.stderr)
             return 2
-        res = run_llm_mode(target, args.llm_url, args.model, max_steps)
+        try:
+            llm_url = validate_http_url(args.llm_url, "--llm-url")
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        res = run_llm_mode(target, llm_url, args.model, max_steps)
         ttd = str(res["ttd_ms"]) if res["ttd_ms"] is not None else "n/a"
         print("| Model | Steps | Replay Triggered | TTD (ms) | Bytes Received | Prompt Tokens | Completion Tokens |")
         print("| --- | ---: | :---: | ---: | ---: | ---: | ---: |")

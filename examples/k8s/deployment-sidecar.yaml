@@ -97,7 +97,7 @@ spec:
               cpu: 250m
               memory: 256Mi
         - name: decoymesh
-          image: ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.6.0
+          image: ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.6.1
           ports:
             - name: decoy
               containerPort: 8080
@@ -140,16 +140,18 @@ spec:
               cpu: 100m
               memory: 64Mi
           livenessProbe:
-            httpGet:
-              path: /healthz
-              port: 8080
+            exec:
+              command:
+                - "/dm"
+                - "-healthcheck"
             initialDelaySeconds: 5
             periodSeconds: 15
             timeoutSeconds: 2
           readinessProbe:
-            httpGet:
-              path: /healthz
-              port: 8080
+            exec:
+              command:
+                - "/dm"
+                - "-healthcheck"
             initialDelaySeconds: 2
             periodSeconds: 5
             timeoutSeconds: 2

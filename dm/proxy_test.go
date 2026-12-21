@@ -55,6 +55,7 @@ func TestRenderCaddyConfEnforceShadowAndRotation(t *testing.T) {
 	}
 	for _, want := range []string{
 		":{$LISTEN_PORT} {",
+		"rate-limiting plugin for edge 429",
 		"path /.env /.git/config " + newP + "/*",
 		"max_size 4KB",
 		"reverse_proxy {$DECOY_ADDR}",
@@ -64,6 +65,7 @@ func TestRenderCaddyConfEnforceShadowAndRotation(t *testing.T) {
 		"dial_timeout 1s",
 		"response_header_timeout 5s",
 		"handle_errors {",
+		"@upstream_err {",
 		"in [502, 503, 504]",
 		"== 429",
 		`{"status":"rate_limited","items":[]}`,
@@ -72,6 +74,9 @@ func TestRenderCaddyConfEnforceShadowAndRotation(t *testing.T) {
 		if !strings.Contains(defEnforce, want) {
 			t.Fatalf("caddy enforce missing %q\n%s", want, defEnforce)
 		}
+	}
+	if strings.Count(defEnforce, "path /.env /.git/config "+newP+"/*") != 2 {
+		t.Fatalf("expected decoy path matcher in both @decoy and @upstream_err\n%s", defEnforce)
 	}
 	if strings.Contains(defEnforce, "/healthz") {
 		t.Fatalf("caddy config must never route /healthz\n%s", defEnforce)
@@ -142,8 +147,13 @@ func TestRenderTraefikConfEnforceShadowRotationAndYAML(t *testing.T) {
 		"burst: 20",
 		"maxRequestBodyBytes: 4096",
 		`X-Edge-Key: "${EDGE_KEY}"`,
+		`X-Real-IP: ""`,
 		`Cookie: ""`,
 		`url: "http://${APP_ADDR}"`,
+		"failover:",
+		"service: decoy-backend",
+		"fallback: app",
+		"decoy-backend:",
 		`url: "http://${DECOY_ADDR}"`,
 		`path: "/healthz"`,
 	} {
@@ -168,7 +178,7 @@ func TestRenderTraefikConfEnforceShadowRotationAndYAML(t *testing.T) {
 	if !strings.Contains(rotShadow, wantRule) || !strings.Contains(rotShadow, "service: app") {
 		t.Fatalf("traefik shadow missing expected router/service\n%s", rotShadow)
 	}
-	for _, forbid := range []string{"DECOY_ADDR", "EDGE_KEY", "rateLimit", "middlewares:", "service: decoy", "/healthz"} {
+	for _, forbid := range []string{"DECOY_ADDR", "EDGE_KEY", "rateLimit", "middlewares:", "service: decoy", "failover:", "decoy-backend", "/healthz"} {
 		if strings.Contains(rotShadow, forbid) {
 			t.Fatalf("traefik shadow must not contain %q\n%s", forbid, rotShadow)
 		}

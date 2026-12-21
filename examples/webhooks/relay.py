@@ -114,6 +114,12 @@ class RelayHandler(BaseHTTPRequestHandler):
             self.send_error(400, "missing required alert fields")
             return
 
+        try:
+            count = int(data.get("count", 1))
+        except (TypeError, ValueError):
+            self.send_error(400, "invalid count field")
+            return
+
         record = {
             "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "source": "decoymesh",
@@ -121,17 +127,17 @@ class RelayHandler(BaseHTTPRequestHandler):
             "lure": str(data.get("lure", "")),
             "canary_id": str(data.get("canary_id", "")),
             "ip": str(data.get("ip", "")),
-            "count": int(data.get("count", 1)),
+            "count": count,
         }
         emit_record(record, os.environ.get("WAZUH_LOG_PATH", ""))
 
         slack_url = os.environ.get("SLACK_WEBHOOK_URL", "")
         if slack_url:
-            post_json(slack_url, build_slack_payload(record))
+            threading.Thread(target=post_json, args=(slack_url, build_slack_payload(record)), daemon=True).start()
 
         discord_url = os.environ.get("DISCORD_WEBHOOK_URL", "")
         if discord_url:
-            post_json(discord_url, build_discord_payload(record))
+            threading.Thread(target=post_json, args=(discord_url, build_discord_payload(record)), daemon=True).start()
 
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

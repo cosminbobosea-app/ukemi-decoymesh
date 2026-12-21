@@ -4,10 +4,10 @@ This directory provides a hardened multi-container Pod example (`deployment-side
 
 ## Security Posture
 
-- Runs the distroless non-root image (`ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.6.0`, UID `65532`).
+- Runs the distroless non-root image (`ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.6.1`, UID `65532`).
 - Enforces `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, and `automountServiceAccountToken: false`.
 - Mounts `lures.json` read-only from a `ConfigMap` (`defaultMode: 0440`) and injects secrets exclusively via Kubernetes `Secret` references.
-- Probes `/healthz` locally on port `8080` for `livenessProbe` and `readinessProbe` (never routed externally).
+- Uses `exec` probes invoking `["/dm", "-healthcheck"]` for `livenessProbe` and `readinessProbe` so kubelet can verify `/healthz` while `LISTEN_ADDR` stays strictly bound to pod loopback (`127.0.0.1:8080`, never routed externally).
 
 ## Quick Start
 

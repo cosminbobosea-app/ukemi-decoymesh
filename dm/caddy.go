@@ -39,6 +39,7 @@ func renderCaddyConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow boo
 		return b.String(), nil
 	}
 
+	b.WriteString("    # Note: standard Caddy requires an optional rate-limiting plugin for edge 429 enforcement.\n")
 	b.WriteString("    handle @decoy {\n")
 	b.WriteString("        request_body {\n")
 	b.WriteString("            max_size 4KB\n")
@@ -54,7 +55,10 @@ func renderCaddyConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow boo
 	b.WriteString("        }\n")
 	b.WriteString("    }\n")
 	b.WriteString("    handle_errors {\n")
-	b.WriteString("        @upstream_err expression {err.status_code} in [502, 503, 504]\n")
+	b.WriteString("        @upstream_err {\n")
+	fmt.Fprintf(&b, "            path %s\n", strings.Join(matchers, " "))
+	b.WriteString("            expression {err.status_code} in [502, 503, 504]\n")
+	b.WriteString("        }\n")
 	b.WriteString("        handle @upstream_err {\n")
 	b.WriteString("            reverse_proxy {$APP_ADDR}\n")
 	b.WriteString("        }\n")

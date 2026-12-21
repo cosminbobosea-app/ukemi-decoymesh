@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"encoding/json"
 	"flag"
@@ -11,7 +12,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -54,15 +57,20 @@ func (s server) validEdgeKey(got string) bool {
 		(len(s.prevEdgeKey) > 0 && hmac.Equal([]byte(got), []byte(s.prevEdgeKey)))
 }
 
-// clientIP trusts X-Real-IP only when the request comes from our proxy.
+// clientIP trusts X-Real-IP or rightmost X-Forwarded-For only when X-Edge-Key is valid.
 func (s server) clientIP(r *http.Request) string {
 	if s.validEdgeKey(r.Header.Get("X-Edge-Key")) {
-		if ip := net.ParseIP(r.Header.Get("X-Real-IP")); ip != nil {
+		if ip := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); ip != nil {
 			return ip.String()
 		}
+		if ip := extractRightmostIP(r.Header.Get("X-Forwarded-For")); ip != "" {
+			return ip
+		}
 	}
-	host, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return host
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
 }
 
 func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -83,7 +91,7 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	tok := parseBearerToken(r.Header.Get("Authorization"))
 	v, origin, id := s.keys.check(tok, now)
 	ipHash := s.keys.ipHash(ip, now)
 	s.metrics.incHit(lureName)
@@ -124,33 +132,12 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if lureDef.Canary.Inject {
 			minted = s.keys.mint(lure, now)
 		}
-		body := strings.ReplaceAll(strings.ReplaceAll(lureDef.RenderBody(minted), "{{PREFIX}}", p), "{{HOST}}", r.Host)
+		body := strings.ReplaceAll(strings.ReplaceAll(lureDef.RenderBody(minted), "{{PREFIX}}", p), "{{HOST}}", safeHost(r.Host))
 		io.WriteString(w, body+"\n")
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"access_token": s.keys.mint(3, now)})
-}
-
-func selectProxyMode(nginx, caddy, traefik bool) (string, error) {
-	n := 0
-	mode := ""
-	if nginx {
-		n++
-		mode = "nginx"
-	}
-	if caddy {
-		n++
-		mode = "caddy"
-	}
-	if traefik {
-		n++
-		mode = "traefik"
-	}
-	if n > 1 {
-		return "", fmt.Errorf("flags -nginx, -caddy, and -traefik are mutually exclusive")
-	}
-	return mode, nil
 }
 
 func main() {
@@ -211,26 +198,34 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	cl := compileLures(cfg)
 	var m *metrics
+	var metricsSrv *http.Server
+	var metricsLn net.Listener
 	if metricsAddr := os.Getenv("METRICS_ADDR"); metricsAddr != "" {
 		if err := validateMetricsAddr(metricsAddr, os.Getenv("METRICS_ALLOW_NON_LOOPBACK") == "1"); err != nil {
 			log.Fatal(err)
 		}
+		if metricsLn, err = net.Listen("tcp", metricsAddr); err != nil {
+			log.Fatalf("METRICS_ADDR: %v", err)
+		}
 		m = newMetrics(cl, version)
-		go func() { log.Fatal(newMetricsServer(metricsAddr, m).ListenAndServe()) }()
+		metricsSrv = newMetricsServer(metricsAddr, m)
+	}
+	mainLn, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatal(err)
 	}
 	g, h, l := newAggregator(), newHitAggregator(nil), newLabyrinthWithConfig(keys, cfg.EffectiveDepthCap(), cfg.EffectiveLabyrinth())
 	g.metrics, l.metrics = m, m
-	go g.deliver(os.Getenv("WEBHOOK_URL"))
-	go func() {
-		for now := range time.Tick(5 * time.Second) {
-			g.flush(now)
-			h.flush(now)
-		}
-	}()
+	deliverDone := make(chan struct{})
+	go func() { g.deliver(os.Getenv("WEBHOOK_URL")); close(deliverDone) }()
 	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, alerts: g, hits: h, lab: l, lures: cl, metrics: m}
 	s := &http.Server{
 		Addr: addr, Handler: http.MaxBytesHandler(srv, 4<<10),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,
 	}
-	log.Fatal(s.ListenAndServe())
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	if err := serveGraceful(ctx, s, mainLn, metricsSrv, metricsLn, g, h, deliverDone); err != nil {
+		log.Fatal(err)
+	}
 }
