@@ -24,6 +24,11 @@ type alert struct {
 	Canary   string `json:"canary_id"`
 	IP       string `json:"ip"`
 	Count    int    `json:"count"`
+	Severity string `json:"severity,omitempty"`
+	TS       string `json:"ts,omitempty"`
+	Method   string `json:"method,omitempty"`
+	Path     string `json:"path,omitempty"`
+	UA       string `json:"ua,omitempty"`
 	priority bool
 }
 
@@ -49,6 +54,7 @@ type aggregator struct {
 	droppedCount   int
 	lastDropCanary string
 	metrics        *metrics
+	signingSecret  []byte
 }
 
 func newAggregator() *aggregator {
@@ -98,6 +104,16 @@ func (g *aggregator) recordDrop(a alert, now time.Time) {
 
 // emit assumes mu is held; never blocks on network.
 func (g *aggregator) emit(a alert, now time.Time) {
+	if a.Severity == "" {
+		if a.priority {
+			a.Severity = "critical"
+		} else {
+			a.Severity = "high"
+		}
+	}
+	if a.TS == "" {
+		a.TS = now.UTC().Format(time.RFC3339)
+	}
 	budget, reset, capLimit := &g.budget, &g.reset, maxPerMin
 	if a.priority {
 		budget, reset, capLimit = &g.priorityBudget, &g.priorityReset, maxPriorityPerMin
@@ -188,7 +204,16 @@ func (g *aggregator) deliver(url string) {
 			continue
 		}
 		body, _ := json.Marshal(a)
-		res, err := client.Post(url, "application/json", bytes.NewReader(body))
+		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+		if err != nil {
+			slog.Error("webhook_failed", "canary_id", a.Canary)
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if len(g.signingSecret) > 0 {
+			req.Header.Set(webhookSigHeader, signWebhookPayload(g.signingSecret, body, time.Now()))
+		}
+		res, err := client.Do(req)
 		if err != nil {
 			slog.Error("webhook_failed", "canary_id", a.Canary)
 			continue

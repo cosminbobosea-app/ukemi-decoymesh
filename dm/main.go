@@ -116,7 +116,7 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("canary_replay", "lure", originName, "canary_id", id, "ip_hash", ipHash)
 		isSeeded := cl.isSeededCode(origin)
 		s.decide.recordReplay(ip, originName, isSeeded, now)
-		s.alerts.add(alert{Event: "canary_replay", Lure: originName, Canary: id, IP: ip, priority: isSeeded}, now)
+		s.alerts.add(newReplayAlert(originName, id, ip, isSeeded, r), now)
 		s.tarpit.wait(r.Context(), id, r.URL.Path)
 		if r.Context().Err() != nil {
 			return
@@ -232,7 +232,7 @@ func main() {
 		log.Fatal(err)
 	}
 	g, h, l := newAggregator(), newHitAggregator(nil), newLabyrinthWithConfig(keys, cfg.EffectiveDepthCap(), cfg.EffectiveLabyrinth())
-	g.metrics, l.metrics = m, m
+	g.metrics, g.signingSecret, l.metrics = m, mustLoadWebhookSigningSecret(), m
 	deliverDone := make(chan struct{})
 	go func() { g.deliver(os.Getenv("WEBHOOK_URL")); close(deliverDone) }()
 	tp, d := newReplayTarpit(cfg.EffectiveReplayDelayMS(), m), mustInitDecisionEngine(m)

@@ -49,3 +49,27 @@ Point a Wazuh `<localfile>` block at `WAZUH_LOG_PATH` with `<log_format>json</lo
 ```
 
 Because DecoyMesh alerts carry raw client IPs for incident response, restrict file permissions on `WAZUH_LOG_PATH` (e.g., `chmod 640`) and enforce a bounded retention/logrotate policy (e.g., 30 days).
+
+## Signed Containment Receiver (`containment.py`)
+
+`containment.py` is a Python 3 stdlib-only reference receiver for **v1.8.0 signed action webhooks**. When `WEBHOOK_SIGNING_SECRET` (`>= 32` chars) is set on the `dm` sidecar, every outbound webhook POST carries:
+
+```text
+X-DecoyMesh-Signature: t=<unix_seconds>,v1=<hex_hmac_sha256(t + "." + raw_body)>
+```
+
+`containment.py` verifies that signature against the **exact raw request body bytes** (never re-serialized JSON) using `hmac.compare_digest` with a `300s` replay window, rejecting unsigned, tampered, or stale requests with `401 Unauthorized`.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `CONTAINMENT_LISTEN_ADDR` | `127.0.0.1:8091` | Loopback bind address for signed DecoyMesh webhooks |
+| `WEBHOOK_SIGNING_SECRET` | *(required)* | Shared secret (`>= 32` chars) matching the `dm` sidecar |
+
+```bash
+export WEBHOOK_SIGNING_SECRET="$(openssl rand -hex 32)"
+export CONTAINMENT_LISTEN_ADDR="127.0.0.1:8091"
+python3 examples/webhooks/containment.py
+```
+
+By design, `containment.py` triggers `handle_critical_breach` strictly when `severity == "critical"` (out-of-band `seeded_sources`), and logs `"high"` HTTP lure alerts as `observe_only`.
+
