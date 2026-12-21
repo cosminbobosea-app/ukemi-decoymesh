@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| 1.7.x (latest `v1.7.1`) | Yes |
-| < 1.7.1 | No — upgrade to `v1.7.1` |
+| 1.8.x (latest `v1.8.0`) | Yes |
+| < 1.8.0 | No — upgrade to `v1.8.0` |
 
 ## Defensive Scope
 
@@ -59,3 +59,9 @@ When using a custom JSON lures configuration file:
 - Mount `lures.json` read-only with restricted filesystem permissions (e.g., `chmod 640`).
 - Never place real credentials, API keys, or production tokens inside `body_lines`; use placeholders with `canary.inject: true` so canary tokens are minted dynamically.
 - Strict decoding (`DisallowUnknownFields` and trailing data rejection) and fail-fast validation are enforced at startup (`version: 1`, no `..` or `?` in `path`, `maxCustomLures = 252`, and a `64 KiB` body cap per lure).
+
+### Decision Engine, Signed Webhooks & `v1.8.0` Invariants
+
+- **Keep `/internal/*` strictly internal:** `POST /internal/verify-token`, `POST /internal/decide`, and `POST /internal/reset-breach` require `X-Edge-Key` authentication and are **never** exposed as public routes by generated Nginx, Caddy, or Traefik templates. Keep `LISTEN_ADDR` bound to loopback or an isolated internal network.
+- **Sign automated containment webhooks:** Set `WEBHOOK_SIGNING_SECRET` (minimum `32` characters; fails fast if shorter) whenever connecting automated receivers such as `examples/webhooks/containment.py`, which verifies `X-DecoyMesh-Signature` over the exact raw request body bytes within a 5-minute replay window.
+- **Prevent self-lockout and false positives:** Configure `BLOCKLIST_IGNORE_CIDRS` for internal reverse proxies, health checkers, and office NATs. Keep `policies.json` rules at default `enforce: false` (`AUDIT` / `STEP_UP` only) until verified against real traffic, and rely on `BREACH_ACTIVE` strictly for out-of-band `seeded_sources`.
