@@ -18,7 +18,8 @@ Copy-paste-ready production playbooks live in [`docs/USE_CASES.md`](docs/USE_CAS
 2. **[Silent SQLi & stolen database backups](docs/USE_CASES.md#scenario-2-detecting-silent-sql-injection-or-stolen-database-backups)** — mint stateless DB canaries (`./dm -mint prod-db-api-keys`) with stable top-down byte-code attribution.
 3. **[Compromised Git repos, CI/CD & developer machines](docs/USE_CASES.md#scenario-3-detecting-compromised-git-repos-cicd-pipelines-or-developer-machines)** — plant `./dm -mint github-ci-runner` / `dev-env-canary` credentials with zero DB state.
 4. **[Zero-false-positive auto-banning](docs/USE_CASES.md#scenario-4-zero-false-positive-auto-banning-with-relaypy-fail2ban-and-crowdsec)** — feed verified HMAC `canary_replay` webhooks via `examples/webhooks/relay.py` into Fail2ban or CrowdSec while keeping `ip_hash` privacy on `dm` `stdout`.
-5. **[Hardened Kubernetes sidecar & rotation](docs/USE_CASES.md#scenario-5-hardened-kubernetes-sidecar-with-prometheus-alerting-and-zero-downtime-rotation)** — GHCR `v1.7.1` sidecar, loopback Prometheus PromQL alerts, and 3-step `*_PREVIOUS` secret rotation.
+5. **[Hardened Kubernetes sidecar & rotation](docs/USE_CASES.md#scenario-5-hardened-kubernetes-sidecar-with-prometheus-alerting-and-zero-downtime-rotation)** — GHCR sidecar, loopback Prometheus PromQL alerts, and 3-step `*_PREVIOUS` secret rotation.
+6. **[Machine-speed containment & `morluto/rea` + Ghidra bridge](docs/USE_CASES.md#scenario-6-machine-speed-containment-and-real-route-protection-x-with-morlutorea--ghidra)** — offline `policies.json` / `lures.json` extraction, async `POST /internal/verify-token` on `401`, sub-ms `POST /internal/decide` for critical routes `X` (`BREACH_ACTIVE` strictly on `seeded_sources`), and HMAC-signed `examples/webhooks/containment.py`.
 
 ## Architecture & Three-Layer Model
 
@@ -39,16 +40,17 @@ Internet -> Edge Proxy (Nginx / Caddy / Traefik)
 
 | Layer | When Active | Response | Defender Cost |
 | --- | --- | --- | --- |
-| **1. Devnull** | First hit and excess traffic (`429`) | Small plausible sterile response; excess `429` served statically by Nginx (`@devnull`) | Minimal (zero app/sidecar load on `429`) |
-| **2. Labyrinth** | Strictly after verified `canary_replay` | Deterministic `8–32 KiB` polymorphic JSON node (`classic`, `rest_cursor`, `cloud_list`, `graphql_relay`, `hal_links`, or HMAC-selected `auto`) with `2–3` AES-256-GCM stateless cursor links and optional neutral state-machine breadcrumbs (zero prompt injection, max 20 steps, global byte budget falling back to `/dev/null`) | Bounded CPU and egress (`8 MiB/min` default cap) |
+| **1. Devnull** | First hit and excess traffic (`429`) | Small plausible sterile response; excess `429` served statically by Nginx (`@devnull`), with a separate `zone=decoy_replay` isolating confirmed replay paths when v1.8.0 options are active | Minimal (zero app/sidecar load on `429`) |
+| **2. Labyrinth (opt-in causal state)** | Strictly after verified `canary_replay` | Deterministic `8–32 KiB` polymorphic JSON node (`classic`, `rest_cursor`, `cloud_list`, `graphql_relay`, `hal_links`, or HMAC-selected `auto`) with `2–3` AES-256-GCM cursor links, optional neutral breadcrumbs, and opt-in `labyrinth.stateful_causality: true` bounded CRUD state (`201/200/303/400/404/409/422`, `ETag` / `X-State-Revision`, cross-endpoint `session_state` for world-model / causal agent resistance; `< 1 MiB` RAM cap, zero prompt injection, max 20 steps) | Bounded CPU, RAM, and egress (`8 MiB/min` default cap) |
 | **3. Bounded Replay Micro-Tarpit** | Strictly after verified HMAC `canary_replay` (opt-in via `labyrinth.replay_delay_ms`, `0..2500` ms, default `0`) | Deterministic jitter in `[delay/2, delay]` ms after queuing the alert and before serving the labyrinth page; instant release on `r.Context().Done()` and non-blocking bypass when saturated | Fixed non-blocking 32-slot concurrency semaphore (`~64 KiB` RAM max; never queues on overflow) |
 
 ### Key Security Properties
 
-- **Explicit decoy routes only:** `/.env`, `/.git/config`, and an installation-unique internal prefix `/mesh-<8-hex>/` derived from `DECOY_SECRET`. Real application routes are never modified.
-- **Verified tripwire:** `canary_replay` alerts fire only for tokens with a valid HMAC-SHA256 signature within the 30-day TTL. First hits, forged tokens, and expired tokens never trigger replay alerts or enter the labyrinth.
-- **Stateless AES-256-GCM cursors:** Encrypted with a domain-separated key (`HMAC-SHA256(DECOY_SECRET, "labyrinth\x00")`), binding key version, step depth (`0..20`), expiry (`30m`), and `canary_id`. Any tampered, expired, or mismatched cursor silently falls back to `{"status":"ok","items":[]}`.
-- **Bounded defender resources:** Global pre-allocation traffic budget (`8 MiB/min`), bounded LRU caches for webhook alerts (`60/min`) and `decoy_hit`/`alert_dropped` logs (`60/min`), `4 KiB` request body limit, and explicit HTTP timeouts.
+- **Explicit decoy routes & pre-replay anti-evasion:** `/.env`, `/.git/config`, and an installation-unique internal prefix `/mesh-<8-hex>/` (customizable via `route_prefix`, `token_prefix`, and safe `response_headers` in `lures.json`). Multi-vector extraction checks `Authorization: Bearer`, `X-API-Key`, `Api-Key`, `X-Auth-Token`, and `api_key`/`token` query parameters. Real application routes are never modified.
+- **Verified tripwire & priority alert budget:** `canary_replay` alerts fire only for tokens with a valid HMAC-SHA256 signature within TTL. First hits, forged tokens, and expired tokens never trigger replay alerts or enter the labyrinth. Out-of-band `seeded_sources` reserve a dedicated priority webhook budget and separate Nginx `zone=decoy_replay` so public lure floods cannot starve critical breach alerts.
+- **Machine-speed internal decision engine (`v1.8.0`):** Loopback/internal-only `POST /internal/verify-token`, `POST /internal/decide`, and `POST /internal/reset-breach` (authenticated via `X-Edge-Key`, never exposed by proxy templates) evaluate `POLICIES_CONFIG`, `BLOCKLIST_IGNORE_CIDRS`, and a `BREACH_ACTIVE` circuit breaker gated strictly to `seeded_sources`. Soft policy drift defaults to `enforce: false` (`AUDIT` / `STEP_UP`). Bounded Prometheus counters add `decoymesh_decide_verdicts_total` and `decoymesh_verify_token_hits_total`.
+- **HMAC-signed webhooks & offline `morluto/rea` + Ghidra bridge:** Optional `WEBHOOK_SIGNING_SECRET` (`>= 32` chars) signs outbound payloads with `X-DecoyMesh-Signature` alongside `severity`, `ts`, and sanitized forensic fields (`method`, `path`, `ua`), verified on raw body bytes by `examples/webhooks/containment.py`. External offline contract and decoy overlay generation lives strictly outside `dm/` in [`examples/rea-ghidra/README.md`](examples/rea-ghidra/README.md).
+- **Stateless AES-256-GCM cursors & bounded resources:** Cursors bind key version, depth (`0..20`), expiry (`30m`), and `canary_id` with domain-separated keys; tampered, expired, or mismatched cursors fall back cleanly to `{"status":"ok","items":[]}` without leaking `session_state`. Global egress (`8 MiB/min`), LRU caches (`60/min` alerts/logs, `4,096` tainted IPs, `256` causal sessions), `4 KiB` body limit, and explicit HTTP timeouts cap defender cost.
 
 ## Performance & Benchmarks
 
@@ -101,7 +103,7 @@ An optional `--mode llm` runner connects to any local Ollama or OpenAI-compatibl
 
 | Tool | Primary Role | Deployment / Dependencies | False-Positive Risk | API Credential-Replay Labyrinth | Fail-Open Safety |
 | --- | --- | --- | --- | --- | --- |
-| **Ukemi - DecoyMesh** | API decoy routes, out-of-band seeded canaries (`-mint`), HMAC canary tripwire, polymorphic post-replay labyrinth, optional 32-slot micro-tarpit, opt-in `/metrics` | Self-hosted Go stdlib sidecar (`0` deps) + Nginx/Caddy/Traefik + K8s; SLSA-attested distroless container + SBOM | Very low (explicit unused routes + verified HMAC replay) | Yes (`8–32 KiB`, max 20 steps, AES-256-GCM cursor, `8 MiB/min` cap) | Yes (`429 -> @devnull`, `502–504 -> @app`, `-shadow` mode) |
+| **Ukemi - DecoyMesh** | API decoy routes with anti-evasion (`route_prefix`, `token_prefix`, `response_headers`), out-of-band seeded canaries (`-mint`), HMAC tripwire, polymorphic/causal labyrinth, internal PDP (`/internal/*` + `BREACH_ACTIVE`), signed webhooks, offline `morluto/rea` + Ghidra bridge | Self-hosted Go stdlib sidecar (`0` deps) + Nginx/Caddy/Traefik + K8s; SLSA-attested distroless container + SBOM | Very low (explicit unused routes + verified HMAC replay; `enforce: false` drift default) | Yes (`8–32 KiB`, max 20 steps, AES-256-GCM cursor, opt-in `stateful_causality`, `8 MiB/min` cap) | Yes (`429 -> @devnull`, `zone=decoy_replay`, `502–504 -> @app`, `-shadow` mode) |
 | **Thinkst Canarytokens** | Broad canary alerts (DNS, HTTP, AWS keys, documents, SQL) | Hosted SaaS or self-hosted Python/Redis/Docker stack | Very low (triggered on token access) | No (alerting tripwire only) | Out-of-band (not inline with app proxy) |
 | **Cloudflare AI Labyrinth** | Managed HTML link-maze trapping unauthorized web scrapers | Cloudflare CDN edge (managed SaaS) | Low (hidden links invisible to humans) | HTML crawler maze (not API canary-replay gated) | Managed at Cloudflare edge |
 | **Nepenthes / Iocaine** | Self-hosted Markov/procedural HTML tar-pits for web scrapers | Standalone Rust/Go/Lua HTTP server behind reverse proxy | Low–medium (depends on crawler/robots routing) | HTML scraper maze (no HMAC API credential tripwire) | Depends on operator proxy config |
@@ -127,8 +129,8 @@ docker pull ghcr.io/cosminbobosea-app/ukemi-decoymesh:latest
 Static cross-compiled binaries (`linux`/`darwin`, `amd64`/`arm64`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/cosminbobosea-app/ukemi-decoymesh/releases). Verify SLSA build provenance for release binaries and container images with the GitHub CLI:
 
 ```bash
-gh attestation verify dm_v1.7.1_linux_amd64 --owner cosminbobosea-app
-gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.7.1 --owner cosminbobosea-app
+gh attestation verify dm_v1.8.0_linux_amd64 --owner cosminbobosea-app
+gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.8.0 --owner cosminbobosea-app
 ```
 
 Useful runtime flags (`-version` and `-healthcheck` are evaluated before secret checks; `-mint` requires `DECOY_SECRET` and optional `LURES_CONFIG`, without requiring `EDGE_KEY`):
@@ -274,9 +276,10 @@ rm -f dm
 
 ## Honest Limitations
 
-- **Not a WAF or anti-DDoS:** DecoyMesh provides high-signal tripwire detection and bounded diversion on decoy routes; it does not replace patching vulnerabilities or edge DDoS mitigation.
-- **Fingerprinting & evasion:** Open-source defaults can be recognized and skipped by informed attackers. Always set unique `DECOY_SECRET` and `EDGE_KEY` per installation (which randomizes the `/mesh-<8-hex>/` prefix). Customizable JSON lure templates (`lures.json` via `LURES_CONFIG` using Go stdlib `encoding/json`) and custom decoy paths (e.g., `/.aws/credentials`, `/actuator/env`, `/wp-login.php`) are supported and wired automatically via `./dm -nginx`, `./dm -caddy`, and `./dm -traefik` (with `-shadow` validation first).
-- **Cautious agents:** As shown in the lab comparison, an agent with abandonment heuristics exits after 1–2 large pages; attacks that never touch decoy routes are unaffected.
+- **Not a WAF or anti-DDoS:** DecoyMesh provides high-signal tripwire detection, internal policy verdicts, and bounded diversion on decoy routes; it does **not** replace patching vulnerabilities, edge DDoS mitigation, or WAF/protocol protections against HTTP request smuggling/desync or synchronized race-condition attacks (`RaceHTTP`) on real routes.
+- **Bounded causal sandbox, not a full-stack twin:** Opt-in `labyrinth.stateful_causality` stores at most `256` sessions (`8` records/session, `< 1 MiB` RAM cap) of sanitized synthetic fields; it is a bounded deception sandbox rather than a full-stack shadow twin or database replica.
+- **Fingerprinting & evasion:** Open-source defaults can be recognized and skipped by informed attackers. Always set unique `DECOY_SECRET` and `EDGE_KEY` per installation and customize `route_prefix`, `token_prefix`, `response_headers`, and decoy paths via `LURES_CONFIG` (with `-shadow` validation first).
+- **Cautious agents:** As shown in the lab comparison, an agent with abandonment heuristics exits after 1–2 large pages; attacks that never touch decoy routes or `seeded_sources` tokens are unaffected.
 - **Strict boundaries:** No runtime LLM inside `dm/`, no Proof-of-Work, no prompt injection, no unauthenticated tarpit (optional bounded 32-slot delay runs strictly after verified HMAC `canary_replay`), and zero actions against attacker infrastructure.
 
 ## Roadmap & Good First Issues

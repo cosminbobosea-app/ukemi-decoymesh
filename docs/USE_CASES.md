@@ -1,12 +1,13 @@
 # Real-World Production Use Cases
 
-This guide provides five copy-paste-ready deployment playbooks for **Ukemi - DecoyMesh** (`v1.7.1`). Every scenario operates strictly defensively, uses only the Go standard library sidecar (`0` external dependencies), and keeps real application traffic untouched.
+This guide provides six copy-paste-ready deployment playbooks for **Ukemi - DecoyMesh** (`v1.8.0`). Every scenario operates strictly defensively, uses only the Go standard library sidecar (`0` external dependencies), and keeps real application traffic untouched.
 
 - [Scenario 1: Catching Autonomous AI Recon Agents on a Public SaaS API](#scenario-1-catching-autonomous-ai-recon-agents-on-a-public-saas-api)
 - [Scenario 2: Detecting Silent SQL Injection or Stolen Database Backups](#scenario-2-detecting-silent-sql-injection-or-stolen-database-backups)
 - [Scenario 3: Detecting Compromised Git Repos, CI/CD Pipelines, or Developer Machines](#scenario-3-detecting-compromised-git-repos-cicd-pipelines-or-developer-machines)
 - [Scenario 4: Zero-False-Positive Auto-Banning with relay.py, Fail2ban, and CrowdSec](#scenario-4-zero-false-positive-auto-banning-with-relaypy-fail2ban-and-crowdsec)
 - [Scenario 5: Hardened Kubernetes Sidecar with Prometheus Alerting and Zero-Downtime Rotation](#scenario-5-hardened-kubernetes-sidecar-with-prometheus-alerting-and-zero-downtime-rotation)
+- [Scenario 6: Machine-Speed Containment and Real-Route Protection (X) with morluto/rea + Ghidra](#scenario-6-machine-speed-containment-and-real-route-protection-x-with-morlutorea--ghidra)
 
 ---
 
@@ -366,3 +367,86 @@ Metrics use strictly bounded lure and seeded-source labels and never expose clie
 ### What Happens When Triggered
 
 Any confirmed canary replay inside the cluster increments `decoymesh_canary_replays_total{lure="..."}` immediately, firing `DecoyMeshCanaryReplayDetected` within one scrape interval while `WEBHOOK_URL` delivers the incident-response alert. During quarterly rotations, live alerts and labyrinth sessions continue uninterrupted without dropping real traffic.
+
+---
+
+## Scenario 6: Machine-Speed Containment and Real-Route Protection (X) with morluto/rea + Ghidra
+
+### Who Uses It
+
+AppSec, backend, and incident-response teams that want critical real routes (`X`, e.g., `/api/v1/export` or `/api/v1/payouts`) to react in sub-millisecond time to stolen `seeded_sources` credentials while keeping `0 ms` overhead on valid authenticated traffic and `0` non-Go dependencies inside `dm/`.
+
+### What Threat It Catches
+
+Stolen database or CI/CD canary tokens replayed directly against **real** API endpoints (without ever touching `/mesh-<8-hex>/`), followed by automated probing of sensitive endpoints `X` and tampered/replayed webhook delivery attempts.
+
+### Setup Steps
+
+1. **Generate `policies.json` and REA-aware `lures.json` offline (`morluto/rea` + Ghidra stay outside `dm/`):**
+
+```bash
+python3 examples/rea-ghidra/rea_to_decoymesh.py \
+  --input examples/rea-ghidra/sample_evidence.json \
+  --out-policies policies.json \
+  --out-lures lures.json \
+  --bind-source prod-db-canary \
+  --route-prefix svc-edge \
+  --token-prefix sk_live_
+```
+
+See [`examples/rea-ghidra/README.md`](../examples/rea-ghidra/README.md) for capturing real Evidence JSON snapshots from authorized binaries, APKs, or web bundles via `npx rea-agents analyze ... --json`. Every extracted route defaults to `"enforce": false` (soft drift yields `ALLOW` with `audit: "policy_drift"` or `STEP_UP`, never hard `DENY` unless opted in).
+
+2. **Start the signed containment receiver and the `dm` sidecar:**
+
+```bash
+export DECOY_SECRET="$(openssl rand -hex 32)"
+export EDGE_KEY="$(openssl rand -hex 32)"
+export WEBHOOK_SIGNING_SECRET="$(openssl rand -hex 32)"
+export LISTEN_ADDR="127.0.0.1:8080"
+export WEBHOOK_URL="http://127.0.0.1:8091/containment"
+export POLICIES_CONFIG="$(pwd)/policies.json"
+export LURES_CONFIG="$(pwd)/lures.json"
+export BLOCKLIST_IGNORE_CIDRS="127.0.0.1/32,10.0.0.0/8"
+
+# Terminal 1: verify X-DecoyMesh-Signature on raw body bytes (300s replay window)
+CONTAINMENT_LISTEN_ADDR="127.0.0.1:8091" python3 examples/webhooks/containment.py
+
+# Terminal 2: run sidecar with internal PDP enabled (never expose /internal/* publicly)
+./dm
+```
+
+3. **Wire your real application's `401` path and critical route `X`:**
+
+- **Only on `401 Unauthorized` (`0 ms` impact on valid sessions):** send the rejected credential asynchronously to `POST /internal/verify-token` with `X-Edge-Key`:
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/internal/verify-token \
+  -H "X-Edge-Key: ${EDGE_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"token":"<rejected-token>","ip":"203.0.113.42","path":"/api/v1/export"}'
+```
+
+- **Before serving critical route `X` (`< 0.5 ms` in-memory check):** query `POST /internal/decide` and act on the returned verdict (`ALLOW`, `STEP_UP`, `DENY`, or `DECEIVE`):
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/internal/decide \
+  -H "X-Edge-Key: ${EDGE_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"ip":"203.0.113.42","method":"POST","path":"/api/v1/export","headers":{"X-Client-Version":"2.4"}}'
+```
+
+- **Manual circuit-breaker reset after remediation:**
+
+```bash
+curl -sS -X POST http://127.0.0.1:8080/internal/reset-breach \
+  -H "X-Edge-Key: ${EDGE_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"source":"prod-db-canary","all":false}'
+```
+
+### What Happens When Triggered
+
+1. Valid authenticated requests bypass `/internal/verify-token` completely (`0 ms` overhead).
+2. When an attacker replays a stolen `seeded_sources` token on a real endpoint and hits `401`, `/internal/verify-token` validates the HMAC in pure memory (`< 0.2 ms`), increments `decoymesh_verify_token_hits_total{result="valid"}`, taints the caller IP (unless listed in `BLOCKLIST_IGNORE_CIDRS`), opens `BREACH_ACTIVE` for that `seeded_source` (public HTTP lures such as `/.env` never open `BREACH_ACTIVE`), and dispatches a priority webhook signed with `X-DecoyMesh-Signature: t=<unix>,v1=<hex>`.
+3. `examples/webhooks/containment.py` validates the signature against the **exact raw body bytes** using constant-time `hmac.compare_digest` (rejecting unsigned or stale `> 300 s` requests with `401`) and triggers containment hooks strictly for `severity == "critical"`.
+4. Subsequent requests to critical route `X` receive `DENY` or `DECEIVE` (for tainted actors) or `STEP_UP` / `DENY` with `reason: "breach_active"` (bound `seeded_source`), while `decoymesh_decide_verdicts_total{verdict="allow|step_up|deny|deceive"}` tracks verdicts with zero PII.
