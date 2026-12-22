@@ -97,7 +97,7 @@ spec:
               cpu: 250m
               memory: 256Mi
         - name: decoymesh
-          image: ghcr.io/cosminbobosea-app/ukemi-decoymesh:v2.0.0
+          image: ghcr.io/cosminbobosea-app/ukemi-decoymesh:v2.1.0
           ports:
             - name: decoy
               containerPort: 8080

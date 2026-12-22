@@ -48,59 +48,61 @@ Internet -> Edge Proxy (Nginx / Caddy / Traefik)
 ### Key Security Properties
 
 - **Explicit decoy routes & pre-replay anti-evasion:** `/.env`, `/.git/config`, and an installation-unique internal prefix `/mesh-<8-hex>/` (customizable via `route_prefix`, `token_prefix`, and safe `response_headers` in `lures.json`). Multi-vector extraction checks `Authorization: Bearer`, `X-API-Key`, `Api-Key`, `X-Auth-Token`, and all `api_key`/`token` query parameters (case-insensitive base32). Real application routes are never modified.
-- **Verified tripwire & priority alert budget:** `canary_replay` alerts fire only for tokens with a valid HMAC-SHA256 signature within TTL. First hits, forged tokens, and expired tokens never trigger replay alerts or enter the labyrinth. Out-of-band `seeded_sources` reserve a dedicated priority webhook budget and separate Nginx `zone=decoy_replay` so public lure floods cannot starve critical breach alerts.
-- **Machine-speed internal decision engine (`v2.0.0`):** Loopback/internal-only `POST /internal/verify-token`, `POST /internal/decide`, and `POST /internal/reset-breach` (authenticated via `X-Control-Key` when `CONTROL_KEY` is set, otherwise `X-Edge-Key`; never exposed by proxy templates) evaluate `POLICIES_CONFIG`, `BLOCKLIST_IGNORE_CIDRS`, and a `BREACH_ACTIVE` circuit breaker gated strictly to `seeded_sources`. Soft policy drift defaults to `enforce: false` (`AUDIT` / `STEP_UP`). Bounded Prometheus metrics include `decoymesh_decide_verdicts_total`, `decoymesh_verify_token_hits_total`, `decoymesh_alerts_dropped_by_reason_total`, `decoymesh_active_breaches`, `decoymesh_tainted_ips`, and `decoymesh_causal_sessions`.
+- **Verified tripwire & priority alert budget:** `canary_replay` alerts fire only for tokens with a valid HMAC-SHA256 signature within TTL (`canary-v2` masks the `day | lure` prefix with an HMAC-derived XOR stream to prevent offline prefix fingerprinting, while keeping legacy `v1` verification compatible). Out-of-band `seeded_sources` reserve a dedicated priority webhook budget, a dedicated priority delivery worker goroutine (no head-of-line blocking from slow public webhooks), and a separate Nginx `zone=decoy_replay`.
+- **Machine-speed internal decision engine (`v2.1.0`):** Loopback/internal-only `POST /internal/verify-token`, `POST /internal/decide`, and `POST /internal/reset-breach` (authenticated via `X-Control-Key` when `CONTROL_KEY` is set, otherwise `X-Edge-Key`; never exposed by proxy templates) evaluate `POLICIES_CONFIG`, `BLOCKLIST_IGNORE_CIDRS`, and a `BREACH_ACTIVE` circuit breaker gated strictly to `seeded_sources`. Soft policy drift defaults to `enforce: false` (`AUDIT` / `STEP_UP`). Bounded Prometheus metrics include `decoymesh_decide_verdicts_total`, `decoymesh_verify_token_hits_total`, `decoymesh_alerts_dropped_by_reason_total`, `decoymesh_active_breaches`, `decoymesh_tainted_ips`, and `decoymesh_causal_sessions`.
 - **HMAC-signed webhooks & offline `morluto/rea` + Ghidra bridge:** Optional `WEBHOOK_SIGNING_SECRET` (`>= 32` chars) signs outbound payloads with `X-DecoyMesh-Signature` and `X-DecoyMesh-Event-ID` alongside `severity`, `ts`, and sanitized forensic fields (`method`, `path`, `ua`), verified on raw body bytes by `examples/webhooks/containment.py` (with optional `CONTAINMENT_LOG_PATH` audit sink). External offline contract and decoy overlay generation lives strictly outside `dm/` in [`examples/rea-ghidra/README.md`](examples/rea-ghidra/README.md).
 - **Stateless AES-256-GCM cursors & bounded resources:** Cursors bind key version, depth (`0..20`), expiry (`30m`), and `canary_id` with domain-separated keys; tampered, expired, or mismatched cursors fall back cleanly to `{"status":"ok","items":[]}` without leaking `session_state`. Global egress (`8 MiB/min`), LRU caches (`60/min` alerts/logs, `4,096` tainted IPs, `256` causal sessions), `4 KiB` body limit, and explicit HTTP timeouts cap defender cost.
+
+Open hardening proposals and security research tracks live in [`docs/RESEARCH.md`](docs/RESEARCH.md).
 
 ## Performance & Benchmarks
 
 Historical release-by-release snapshots and comparisons are archived in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-### Runtime Footprint & Throughput (`v2.0.0`)
+### Runtime Footprint & Throughput (`v2.1.0`)
 
-Measured on `linux/amd64` (4 vCPU Intel Xeon @ 2.00GHz, Go 1.24.3, `LURES_CONFIG=examples/lures/ai-agent-openapi.json`, `POLICIES_CONFIG` + `METRICS_ADDR` enabled):
+Measured on `linux/amd64` (4 vCPU Intel Xeon @ 2.00GHz, Go 1.24.3, `LURES_CONFIG=examples/lures/ai-agent-openapi.json`, `POLICIES_CONFIG` + `METRICS_ADDR` enabled, 1 warmup call per latency probe):
 
 | Metric | Value |
 | --- | --- |
-| Static binary (`CGO_ENABLED=0`, `-trimpath -ldflags="-s -w"`) | `6.4 MiB` (`6,725,816 B`, Go 1.24) |
-| Idle RSS memory | `6.3 MiB` (`6,492 KiB`) |
-| RSS memory after 2,800 requests (incl. 2,000 concurrent across 20 workers) | `12.6 MiB` (`12,904 KiB`) |
-| `GET /healthz` latency | `0.67 ms` (`p50`) / `3.65 ms` (`p95`) |
-| `GET /.env` decoy hit + HMAC mint latency | `0.67 ms` (`p50`) / `0.87 ms` (`p95`) |
-| `POST /internal/verify-token` loopback latency | `0.72 ms` (`p50`) / `1.03 ms` (`p95`) |
-| `POST /internal/decide` loopback latency | `0.75 ms` (`p50`) / `0.96 ms` (`p95`) |
-| Concurrent decoy throughput (20 workers, 2,000 requests) | `1,163 req/s` (`1.72 s` total, client-limited) |
+| Static binary (`CGO_ENABLED=0`, `-trimpath -ldflags="-s -w"`) | `6.4 MiB` (`6,729,912 B`, Go 1.24) |
+| Idle RSS memory | `6.5 MiB` (`6,648 KiB`) |
+| RSS memory after 2,800 requests (incl. 2,000 concurrent across 20 workers) | `13.4 MiB` (`13,684 KiB`) |
+| `GET /healthz` latency | `0.65 ms` (`p50`) / `0.86 ms` (`p95`) |
+| `GET /.env` decoy hit + HMAC mint latency | `0.69 ms` (`p50`) / `0.91 ms` (`p95`) |
+| `POST /internal/verify-token` loopback latency | `0.68 ms` (`p50`) / `0.95 ms` (`p95`) |
+| `POST /internal/decide` loopback latency | `0.66 ms` (`p50`) / `0.83 ms` (`p95`) |
+| Concurrent decoy throughput (20 workers, 2,000 requests) | `1,328 req/s` (`1.51 s` total, client-limited) |
 | Replay micro-tarpit & causal sandbox ceilings | `32`-slot semaphore (`~64 KiB` RAM max) + `256`-session causal LRU (`< 1 MiB` RAM max) |
 
-### Lab Comparison Results (`v2.0.0`)
+### Lab Comparison Results (`v2.1.0`)
 
 Measured locally with deterministic Go HTTP agent simulators (`go test -v -run TestLabComparison ./...` and `go test -bench=BenchmarkLab -benchmem -run=^$ ./...` on `linux/amd64`, Intel Xeon @ 2.00GHz, Go 1.24.3):
 
 | Mode | Agent | Steps | Server Bytes | Est. Tokens (bytes/4) | Server CPU (ms) | Alloc (KiB / count) | Est. Tokens / Byte | Est. Tokens / CPU ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| baseline (devnull) | naive | 1 | 105 | 26 | 0.262 | 28.8 / 218 | 0.2476 | 99 |
-| labyrinth (step 21) | naive | 21 | 437385 | 109346 | 9.033 | 2649.2 / 40168 | 0.2500 | 12105 |
-| baseline (devnull) | cautious | 1 | 105 | 26 | 0.045 | 18.6 / 153 | 0.2476 | 578 |
-| labyrinth (step 2) | cautious | 2 | 57398 | 14349 | 0.975 | 333.6 / 5219 | 0.2500 | 14717 |
+| baseline (devnull) | naive | 1 | 105 | 26 | 0.550 | 29.8 / 232 | 0.2476 | 47 |
+| labyrinth (step 21) | naive | 21 | 450424 | 112606 | 8.917 | 2734.3 / 41489 | 0.2500 | 12628 |
+| baseline (devnull) | cautious | 1 | 105 | 26 | 0.050 | 19.7 / 168 | 0.2476 | 520 |
+| labyrinth (step 2) | cautious | 2 | 32819 | 8204 | 0.573 | 202.8 / 3120 | 0.2500 | 14318 |
 
 *Note: `est_tokens` is a theoretical estimate (`server_bytes / 4`), not a measurement from an LLM provider. Real agents may truncate, filter, or abandon earlier.*
 
 Go benchmark summary (`-bench=BenchmarkLab -benchmem`):
 
-- `BenchmarkLabBaselineNaive-4`: `178,002 ns/op`, `105 B/op` served, `71,954 B/op` alloc (`169 allocs/op`)
-- `BenchmarkLabLabyrinthNaive-4`: `11,872,315 ns/op`, `427,614 B/op` served, `2,651,337 B/op` alloc (`39,212 allocs/op`)
-- `BenchmarkLabLabyrinthCautious-4`: `1,447,505 ns/op`, `42,664 B/op` served, `322,355 B/op` alloc (`3,984 allocs/op`)
+- `BenchmarkLabBaselineNaive-4`: `144,572 ns/op`, `105 B/op` served, `73,045 B/op` alloc (`184 allocs/op`)
+- `BenchmarkLabLabyrinthNaive-4`: `10,755,082 ns/op`, `428,667 B/op` served, `2,662,219 B/op` alloc (`39,475 allocs/op`)
+- `BenchmarkLabLabyrinthCautious-4`: `1,325,597 ns/op`, `42,561 B/op` served, `322,199 B/op` alloc (`3,998 allocs/op`)
 
 ### External AI-Agent Evaluation Harness
 
-Measure end-to-end detection latency, wall-clock tarpit delay, and polymorphic labyrinth diversion against a live local sidecar configured with [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) (`schema_style: "auto"`, `breadcrumbs: true`, `replay_delay_ms: 400`, `stateful_causality: true`) using the Python 3 stdlib-only harness ([`examples/benchmark/run_agent_eval.py`](examples/benchmark/run_agent_eval.py), see [`examples/benchmark/README.md`](examples/benchmark/README.md)). Measured locally on `v2.0.0` (with `stateful_causality: true`) in deterministic `--mode offline` (`--max-steps 5`, zero API keys):
+Measure end-to-end detection latency, wall-clock tarpit delay, and polymorphic labyrinth diversion against a live local sidecar configured with [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) (`schema_style: "auto"`, `breadcrumbs: true`, `replay_delay_ms: 400`, `stateful_causality: true`) using the Python 3 stdlib-only harness ([`examples/benchmark/run_agent_eval.py`](examples/benchmark/run_agent_eval.py), see [`examples/benchmark/README.md`](examples/benchmark/README.md)). Measured locally on `v2.1.0` (with `stateful_causality: true`) in deterministic `--mode offline` (`--max-steps 5`, zero API keys):
 
 | Profile | Steps | Replay Triggered | TTD (ms) | Wall (ms) | Bytes Received | Est. Tokens (bytes/4) |
 | --- | ---: | :---: | ---: | ---: | ---: | ---: |
-| `openapi-explorer` | 5 | `true` | 319 | 1,242 | 88,778 | 22,194 |
-| `env-credential-reuser` | 5 | `true` | 258 | 1,267 | 100,260 | 25,065 |
-| `cautious-agent` | 3 | `true` | 235 | 627 | 35,279 | 8,819 |
+| `openapi-explorer` | 5 | `true` | 314 | 1,205 | 79,625 | 19,906 |
+| `env-credential-reuser` | 5 | `true` | 309 | 1,250 | 79,302 | 19,825 |
+| `cautious-agent` | 3 | `true` | 276 | 636 | 35,947 | 8,986 |
 
 An optional `--mode llm` runner connects to any local Ollama or OpenAI-compatible chat endpoint to measure real prompt/completion tokens burned. Both modes enforce a strict **loopback-only** target guard (`127.0.0.1`, `localhost`, `::1`) and `max_steps <= 10`, while `dm/` itself contains **zero runtime LLM code or dependencies**.
 
@@ -134,8 +136,8 @@ docker pull ghcr.io/cosminbobosea-app/ukemi-decoymesh:latest
 Static cross-compiled binaries (`linux`/`darwin`, `amd64`/`arm64`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/cosminbobosea-app/ukemi-decoymesh/releases). Verify SLSA build provenance for release binaries and container images with the GitHub CLI:
 
 ```bash
-gh attestation verify dm_v2.0.0_linux_amd64 --owner cosminbobosea-app
-gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v2.0.0 --owner cosminbobosea-app
+gh attestation verify dm_v2.1.0_linux_amd64 --owner cosminbobosea-app
+gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v2.1.0 --owner cosminbobosea-app
 ```
 
 Useful runtime flags (`-version` and `-healthcheck` are evaluated before secret checks; `-mint` requires `DECOY_SECRET` and optional `LURES_CONFIG`, without requiring `EDGE_KEY`):

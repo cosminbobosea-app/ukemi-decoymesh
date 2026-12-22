@@ -1,6 +1,6 @@
 # Real-World Production Use Cases
 
-This guide provides six copy-paste-ready deployment playbooks for **Ukemi - DecoyMesh** (`v2.0.0`). Every scenario operates strictly defensively, uses only the Go standard library sidecar (`0` external dependencies), and keeps real application traffic untouched.
+This guide provides six copy-paste-ready deployment playbooks for **Ukemi - DecoyMesh** (`v2.1.0`). Every scenario operates strictly defensively, uses only the Go standard library sidecar (`0` external dependencies), and keeps real application traffic untouched.
 
 - [Scenario 1: Catching Autonomous AI Recon Agents on a Public SaaS API](#scenario-1-catching-autonomous-ai-recon-agents-on-a-public-saas-api)
 - [Scenario 2: Detecting Silent SQL Injection or Stolen Database Backups](#scenario-2-detecting-silent-sql-injection-or-stolen-database-backups)
@@ -320,7 +320,7 @@ Credential harvesting and internal-mesh probing across microservices running in 
 
 1. **Create the Kubernetes Secret out-of-band and deploy the hardened sidecar:**
 
-The manifest [`examples/k8s/deployment-sidecar.yaml`](../examples/k8s/deployment-sidecar.yaml) runs `ghcr.io/cosminbobosea-app/ukemi-decoymesh:v2.0.0` with `runAsNonRoot: true`, `runAsUser: 65532`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, `automountServiceAccountToken: false`, and loopback `exec` probes invoking `["/dm", "-healthcheck"]`.
+The manifest [`examples/k8s/deployment-sidecar.yaml`](../examples/k8s/deployment-sidecar.yaml) runs `ghcr.io/cosminbobosea-app/ukemi-decoymesh:v2.1.0` with `runAsNonRoot: true`, `runAsUser: 65532`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, `automountServiceAccountToken: false`, and loopback `exec` probes invoking `["/dm", "-healthcheck"]`.
 
 ```bash
 kubectl create secret generic decoymesh-secrets \
