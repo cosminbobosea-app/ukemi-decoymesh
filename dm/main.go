@@ -85,7 +85,7 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	cl := s.activeLures()
 	now, ip, p := time.Now(), s.clientIP(r), effectivePrefix(s.keys.prefix(), cl.evasion.routePrefix)
-	routeKey := r.Method + " " + r.URL.Path
+	routeKey := r.Method + " " + normalizePolicyPath(r.URL.Path)
 	lureDef, isConfigLure := cl.byRoute[routeKey]
 	lure, lureName := byte(0), ""
 	switch {

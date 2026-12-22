@@ -194,7 +194,7 @@ func encodeShape(style, path, node string, depth uint8, links []string, items []
 func marshalLabyrinthShape(schemaKey []byte, v labyrinthVocab, path, node string, depth, depthCap uint8, seed [32]byte, links []string, items []synthItem) ([]byte, bool) {
 	style := resolveShapeStyle(schemaKey, v.schemaStyle, seed)
 	var bc *breadcrumbState
-	if style != "classic" || v.breadcrumbs {
+	if (style != "classic" || v.breadcrumbs) && !v.hideBreadcrumbs {
 		bc = buildBreadcrumb(seed, depth, depthCap, links)
 	}
 	out, err := encodeShape(style, path, node, depth, links, items, bc)

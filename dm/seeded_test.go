@@ -87,8 +87,13 @@ func TestSeededSourcesProxyIsolation(t *testing.T) {
 		for _, r := range renderers {
 			a, err1 := r.fn(k.prefix(), cfgPlain, shadow)
 			b, err2 := r.fn(k.prefix(), cfgSeeded, shadow)
-			if err1 != nil || err2 != nil || a != b {
-				t.Fatalf("%s shadow=%v changed with seeded_sources: err1=%v err2=%v", r.name, shadow, err1, err2)
+			if err1 != nil || err2 != nil {
+				t.Fatalf("%s shadow=%v render error: %v / %v", r.name, shadow, err1, err2)
+			}
+			if r.name == "nginx" && !shadow && !strings.Contains(b, "zone=decoy_replay") {
+				t.Fatalf("nginx enforce with seeded_sources must emit zone=decoy_replay\n%s", b)
+			} else if !(r.name == "nginx" && !shadow) && a != b {
+				t.Fatalf("%s shadow=%v changed with seeded_sources", r.name, shadow)
 			}
 			if strings.Contains(b, "prod-db-users") || strings.Contains(b, "github-ci-secret") {
 				t.Fatalf("%s leaked seeded source into proxy config", r.name)
@@ -96,7 +101,6 @@ func TestSeededSourcesProxyIsolation(t *testing.T) {
 		}
 	}
 }
-
 func TestValidateCLIModesMutualExclusivity(t *testing.T) {
 	for _, pm := range []string{"nginx", "caddy", "traefik"} {
 		if err := validateCLIModes(pm, "seeded"); err == nil {

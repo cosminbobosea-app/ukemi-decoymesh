@@ -190,3 +190,28 @@ func warnRuntimeConfig(edge, prevEdge, secret, prevSecret, ctrl string) {
 		slog.Warn("missing_ignore_cidrs", "hint", "set BLOCKLIST_IGNORE_CIDRS for internal proxies/NATs when using POLICIES_CONFIG")
 	}
 }
+
+type verifyTokenRequest struct {
+	Token string `json:"token"`
+	IP    string `json:"ip"`
+	Path  string `json:"path"`
+}
+
+type decideRequest struct {
+	IP      string            `json:"ip"`
+	Method  string            `json:"method"`
+	Path    string            `json:"path"`
+	Headers map[string]string `json:"headers"`
+}
+
+type decideResponse struct {
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason"`
+	Source  string `json:"source,omitempty"`
+	Audit   string `json:"audit,omitempty"`
+}
+
+type resetBreachRequest struct {
+	Source string `json:"source"`
+	All    bool   `json:"all"`
+}

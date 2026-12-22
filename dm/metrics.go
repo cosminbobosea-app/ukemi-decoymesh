@@ -43,6 +43,7 @@ type metrics struct {
 	alertsSent         atomic.Uint64
 	alertsDropped      atomic.Uint64
 	alertsFailed       atomic.Uint64
+	alertDropsByReason map[string]*atomic.Uint64
 	tarpitDelayed      atomic.Uint64
 	tarpitBypassed     atomic.Uint64
 	decideVerdicts     map[string]*atomic.Uint64
@@ -56,6 +57,7 @@ type metrics struct {
 var (
 	decideVerdictLabels = []string{"allow", "deceive", "deny", "step_up"}
 	verifyHitLabels     = []string{"expired", "invalid", "valid"}
+	alertDropReasons    = []string{"canary_cap", "priority_budget", "public_budget", "queue_full"}
 )
 
 func newMetrics(cl compiledLures, ver string) *metrics {
@@ -71,18 +73,22 @@ func newMetrics(cl compiledLures, ver string) *metrics {
 	}
 	sort.Strings(lures)
 	m := &metrics{
-		lures:          lures,
-		hits:           make(map[string]*atomic.Uint64, len(lures)),
-		replays:        make(map[string]*atomic.Uint64, len(lures)),
-		expired:        make(map[string]*atomic.Uint64, len(lures)),
-		decideVerdicts: make(map[string]*atomic.Uint64, len(decideVerdictLabels)),
-		verifyHits:     make(map[string]*atomic.Uint64, len(verifyHitLabels)),
-		version:        ver,
+		lures:              lures,
+		hits:               make(map[string]*atomic.Uint64, len(lures)),
+		replays:            make(map[string]*atomic.Uint64, len(lures)),
+		expired:            make(map[string]*atomic.Uint64, len(lures)),
+		alertDropsByReason: make(map[string]*atomic.Uint64, len(alertDropReasons)),
+		decideVerdicts:     make(map[string]*atomic.Uint64, len(decideVerdictLabels)),
+		verifyHits:         make(map[string]*atomic.Uint64, len(verifyHitLabels)),
+		version:            ver,
 	}
 	for _, name := range lures {
 		m.hits[name] = &atomic.Uint64{}
 		m.replays[name] = &atomic.Uint64{}
 		m.expired[name] = &atomic.Uint64{}
+	}
+	for _, r := range alertDropReasons {
+		m.alertDropsByReason[r] = &atomic.Uint64{}
 	}
 	for _, v := range decideVerdictLabels {
 		m.decideVerdicts[v] = &atomic.Uint64{}
@@ -155,6 +161,14 @@ func (m *metrics) incAlertDropped() {
 	}
 }
 
+func (m *metrics) incAlertDroppedReason(reason string) {
+	if m != nil {
+		if c, ok := m.alertDropsByReason[reason]; ok {
+			c.Add(1)
+		}
+	}
+}
+
 func (m *metrics) incAlertFailed() {
 	if m != nil {
 		m.alertsFailed.Add(1)
@@ -203,6 +217,7 @@ func (m *metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "# HELP decoymesh_labyrinth_budget_exhausted_total Total labyrinth requests rejected by traffic budget.\n# TYPE decoymesh_labyrinth_budget_exhausted_total counter\ndecoymesh_labyrinth_budget_exhausted_total %d\n", m.labBudgetExhausted.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_alerts_sent_total Total webhook alerts delivered with HTTP 2xx.\n# TYPE decoymesh_alerts_sent_total counter\ndecoymesh_alerts_sent_total %d\n", m.alertsSent.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_alerts_dropped_total Total webhook alerts dropped by rate cap or queue limit.\n# TYPE decoymesh_alerts_dropped_total counter\ndecoymesh_alerts_dropped_total %d\n", m.alertsDropped.Load())
+	writeLabelSeries(&b, "decoymesh_alerts_dropped_by_reason_total", "Total webhook alerts dropped by specific reason.", "reason", alertDropReasons, m.alertDropsByReason)
 	fmt.Fprintf(&b, "# HELP decoymesh_alerts_failed_total Total webhook alerts that failed HTTP/network delivery.\n# TYPE decoymesh_alerts_failed_total counter\ndecoymesh_alerts_failed_total %d\n", m.alertsFailed.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_tarpit_delayed_total Total verified canary replays delayed by the bounded micro-tarpit.\n# TYPE decoymesh_tarpit_delayed_total counter\ndecoymesh_tarpit_delayed_total %d\n", m.tarpitDelayed.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_tarpit_bypassed_total Total verified canary replays that bypassed the tarpit when concurrency cap was saturated.\n# TYPE decoymesh_tarpit_bypassed_total counter\ndecoymesh_tarpit_bypassed_total %d\n", m.tarpitBypassed.Load())

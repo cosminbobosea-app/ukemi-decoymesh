@@ -110,3 +110,27 @@ func TestV191SummaryDoesNotConsumeCanaryPriorityCap(t *testing.T) {
 		t.Fatalf("priorityOut len = %d, want %d", got, maxPerCanaryPriority+1)
 	}
 }
+
+func TestV192HideBreadcrumbsCustomCausalAndDropReasons(t *testing.T) {
+	now := time.Now()
+	lab := newLabyrinthWithConfig(k, 5, &LabyrinthConfig{SchemaStyle: "rest_cursor", HideBreadcrumbs: true})
+	body := lab.respond(k.prefix(), k.prefix()+"/v1/items", "aabbccddeeff00", url.Values{}, now)
+	if strings.Contains(string(body), `"workflow"`) {
+		t.Fatalf("hide_breadcrumbs failed to suppress workflow field")
+	}
+	if got := pathRecordID("/mesh-01020304/v1/orders/ord-9"); got != "ord-9" {
+		t.Fatalf("pathRecordID custom route got %q, want ord-9", got)
+	}
+	if got := causalLocation("/mesh-01020304", "/mesh-01020304/v1/orders", "ord-9"); got != "/mesh-01020304/v1/orders/ord-9" {
+		t.Fatalf("causalLocation got %q", got)
+	}
+	m := newMetrics(defaultLures, "test")
+	g := newAggregator()
+	g.metrics = m
+	for i := 0; i < maxPerMin+2; i++ {
+		g.emit(alert{Event: "canary_replay", Lure: "env", Canary: "c1", IP: "1.2.3.4", Count: 1}, now)
+	}
+	if got := m.alertDropsByReason["public_budget"].Load(); got != 2 {
+		t.Fatalf("public_budget drop counter = %d, want 2", got)
+	}
+}

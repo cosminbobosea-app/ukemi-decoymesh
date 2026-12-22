@@ -32,6 +32,7 @@ func renderTraefikConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow b
 	fmt.Fprintf(&b, "      rule: \"%s\"\n", rule)
 	b.WriteString("      priority: 100\n")
 	if shadow {
+		b.WriteString("      # Shadow mode: filter Traefik access logs by router=decoy@file.\n")
 		b.WriteString("      service: app\n")
 		b.WriteString("    app:\n")
 		b.WriteString("      rule: \"PathPrefix(`/`)\"\n")

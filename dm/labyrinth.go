@@ -235,15 +235,3 @@ func sanitizeCausalID(raw string) string {
 	}
 	return strings.Trim(b.String(), ".")
 }
-
-func pathRecordID(path string) string {
-	i := strings.LastIndex(path, "/records/")
-	if i < 0 {
-		return ""
-	}
-	seg := path[i+len("/records/"):]
-	if j := strings.IndexByte(seg, '/'); j >= 0 {
-		seg = seg[:j]
-	}
-	return sanitizeCausalID(seg)
-}

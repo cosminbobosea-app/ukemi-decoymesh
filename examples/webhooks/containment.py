@@ -93,7 +93,21 @@ def handle_critical_breach(payload: dict) -> dict:
     }
 
 
-def make_handler(secret: bytes) -> type[BaseHTTPRequestHandler]:
+import threading
+
+_LOG_LOCK = threading.Lock()
+
+
+def append_audit_log(log_path: str, decision: dict) -> None:
+    line = json.dumps(decision, separators=(",", ":"))
+    with _LOG_LOCK:
+        print(line, flush=True)
+        if log_path and decision.get("action") == "containment_triggered":
+            with open(log_path, "a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+
+
+def make_handler(secret: bytes, log_path: str = "") -> type[BaseHTTPRequestHandler]:
     class ContainmentHandler(BaseHTTPRequestHandler):
         timeout = 5
 
@@ -139,7 +153,7 @@ def make_handler(secret: bytes) -> type[BaseHTTPRequestHandler]:
                     "ts": str(payload.get("ts", "")),
                 }
 
-            print(json.dumps(decision, separators=(",", ":")), flush=True)
+            append_audit_log(log_path, decision)
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -151,12 +165,13 @@ def make_handler(secret: bytes) -> type[BaseHTTPRequestHandler]:
 def main() -> None:
     try:
         secret = load_signing_secret()
+        log_path = os.environ.get("CONTAINMENT_LOG_PATH", "")
         host, port = parse_listen_addr(os.environ.get("CONTAINMENT_LISTEN_ADDR", "127.0.0.1:8091"))
     except ValueError as exc:
         print(f"containment startup error: {exc}", file=sys.stderr, flush=True)
         sys.exit(1)
 
-    server = ThreadingHTTPServer((host, port), make_handler(secret))
+    server = ThreadingHTTPServer((host, port), make_handler(secret, log_path))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -75,8 +75,8 @@ func TestRenderCaddyConfEnforceShadowAndRotation(t *testing.T) {
 			t.Fatalf("caddy enforce missing %q\n%s", want, defEnforce)
 		}
 	}
-	if strings.Count(defEnforce, "path /.env /.git/config "+newP+"/*") != 2 {
-		t.Fatalf("expected decoy path matcher in both @decoy and @upstream_err\n%s", defEnforce)
+	if strings.Count(defEnforce, "path /.env /.git/config "+newP+"/*") != 3 {
+		t.Fatalf("expected decoy path matcher in @decoy, @upstream_err, and @rate_limited\n%s", defEnforce)
 	}
 	if strings.Contains(defEnforce, "/healthz") {
 		t.Fatalf("caddy config must never route /healthz\n%s", defEnforce)

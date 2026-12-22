@@ -123,14 +123,20 @@ func TestCausalRedirect303AndIsolation(t *testing.T) {
 	if strings.Contains(other.Body.String(), "sec-1") || strings.Contains(other.Body.String(), "vault") {
 		t.Fatal("session isolation broken: second session saw first session state")
 	}
-	tok, ok := lab.codec.seal("01020304050607", 3, now)
+	var redirDepth uint8
+	for d := uint8(0); d < 16; d++ {
+		if shouldRedirectCausal("01020304050607", 1, d, "/decoy/v1/catalog") {
+			redirDepth = d
+			break
+		}
+	}
+	tok, ok := lab.codec.seal("01020304050607", redirDepth, now)
 	if !ok {
 		t.Fatal("failed to seal test cursor")
 	}
-	// rev (1) + depth (3) == 4, which triggers deterministic 303 See Other.
 	redir := doCausalReq(lab, http.MethodGet, "/decoy/v1/catalog?cursor="+tok, "", "01020304050607", now)
 	if redir.Code != http.StatusSeeOther {
-		t.Fatalf("expected 303 redirect, got %d", redir.Code)
+		t.Fatalf("expected 303 redirect at depth=%d, got %d", redirDepth, redir.Code)
 	}
 	if loc := redir.Header().Get("Location"); !strings.HasPrefix(loc, "/decoy/") || !strings.Contains(loc, "=") {
 		t.Fatalf("invalid 303 Location header: %q", loc)

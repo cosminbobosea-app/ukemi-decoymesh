@@ -82,8 +82,9 @@ func (g *aggregator) flushDrops(now time.Time, out *[]dropLogEvent) {
 }
 
 // recordDrop records drop metrics and aggregates drop log events without holding I/O under g.mu.
-func (g *aggregator) recordDrop(a alert, now time.Time, out *[]dropLogEvent) {
+func (g *aggregator) recordDrop(a alert, reason string, now time.Time, out *[]dropLogEvent) {
 	g.metrics.incAlertDropped()
+	g.metrics.incAlertDroppedReason(reason)
 	if g.dropReset.IsZero() {
 		g.dropReset = now
 	} else if now.Sub(g.dropReset) >= window {
@@ -117,9 +118,9 @@ func (g *aggregator) emitLocked(a alert, now time.Time, out *[]dropLogEvent) {
 	if a.TS == "" {
 		a.TS = now.UTC().Format(time.RFC3339)
 	}
-	budget, reset, capLimit, ch := &g.budget, &g.reset, maxPerMin, g.out
+	budget, reset, capLimit, ch, budgetReason := &g.budget, &g.reset, maxPerMin, g.out, "public_budget"
 	if a.priority {
-		budget, reset, capLimit, ch = &g.priorityBudget, &g.priorityReset, maxPriorityPerMin, g.priorityOut
+		budget, reset, capLimit, ch, budgetReason = &g.priorityBudget, &g.priorityReset, maxPriorityPerMin, g.priorityOut, "priority_budget"
 	}
 	if now.Sub(*reset) >= time.Minute {
 		*reset, *budget = now, capLimit
@@ -128,7 +129,7 @@ func (g *aggregator) emitLocked(a alert, now time.Time, out *[]dropLogEvent) {
 		}
 	}
 	if a.priority && a.Event != "canary_replay_summary" && a.Canary != "" && g.canaryHits[a.Canary] >= maxPerCanaryPriority {
-		g.recordDrop(a, now, out)
+		g.recordDrop(a, "canary_cap", now, out)
 		return
 	}
 	if *budget > 0 {
@@ -143,9 +144,11 @@ func (g *aggregator) emitLocked(a alert, now time.Time, out *[]dropLogEvent) {
 			}
 			return
 		default:
+			g.recordDrop(a, "queue_full", now, out)
+			return
 		}
 	}
-	g.recordDrop(a, now, out)
+	g.recordDrop(a, budgetReason, now, out)
 }
 
 func (g *aggregator) remove(el *list.Element, now time.Time, out *[]dropLogEvent) {

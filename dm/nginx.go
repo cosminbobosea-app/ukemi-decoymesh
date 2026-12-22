@@ -54,7 +54,7 @@ func nginxConf(prefix string, shadow bool) string {
 }
 
 func nginxConfWithPrefixes(prefixes []string, shadow bool) string {
-	loc := fmt.Sprintf("    location ~ ^(/\\.env$|/\\.git/config$|%s/) {\n%s", strings.Join(prefixes, "/|"), nginxLocationBody(shadow, false))
+	loc := fmt.Sprintf("    location ~ ^(/\\.env$|/\\.git/config$|%s/) {\n%s", strings.Join(prefixes, "/|"), nginxLocationBody(shadow, !shadow))
 	devnull := ""
 	if !shadow {
 		devnull = "    location @devnull { default_type application/json; return 429 '{\"status\":\"rate_limited\",\"items\":[]}'; }\n"
@@ -62,7 +62,7 @@ func nginxConfWithPrefixes(prefixes []string, shadow bool) string {
 	return "limit_req_zone $binary_remote_addr zone=decoy:10m rate=5r/s;\nupstream app   { server ${APP_ADDR}; }\nupstream decoy { server ${DECOY_ADDR}; }\nserver {\n    listen ${LISTEN_PORT};\n    location / { proxy_pass http://app; proxy_set_header Host $host; }\n    location @app { proxy_pass http://app; proxy_set_header Host $host; }\n" + devnull + loc + "}\n"
 }
 
-// RenderNginxConf renders Nginx config; nil cfg preserves v1.0-v1.3 output verbatim.
+// RenderNginxConf renders Nginx config; nil cfg preserves v1.0-v1.3 output verbatim except proxy_intercept_errors.
 func RenderNginxConf(prefix string, cfg *LuresConfig, shadow bool) (string, error) {
 	return renderNginxConfWithPrefixes([]string{prefix}, cfg, shadow)
 }
@@ -78,7 +78,7 @@ func renderNginxConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow boo
 		return "", err
 	}
 	eff := effectivePrefixes(prefixes, cfg.EffectiveRoutePrefix())
-	splitZones := cfg.RoutePrefix != "" && !shadow
+	splitZones := (cfg.RoutePrefix != "" || len(cfg.SeededSources) > 0) && !shadow
 	var b strings.Builder
 	hdr := "upstream app   { server ${APP_ADDR}; }\nserver {\n    listen ${LISTEN_PORT};\n    location / { proxy_pass http://app; proxy_set_header Host $host; }\n    location @app { proxy_pass http://app; proxy_set_header Host $host; }\n"
 	if !shadow {

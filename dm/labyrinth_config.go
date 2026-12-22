@@ -22,21 +22,23 @@ type LabyrinthConfig struct {
 	RecordPrefix      string   `json:"record_prefix"`
 	SchemaStyle       string   `json:"schema_style,omitempty"`
 	Breadcrumbs       bool     `json:"breadcrumbs,omitempty"`
+	HideBreadcrumbs   bool     `json:"hide_breadcrumbs,omitempty"`
 	ReplayDelayMS     int      `json:"replay_delay_ms,omitempty"`
 	StatefulCausality bool     `json:"stateful_causality,omitempty"`
 }
 
 type labyrinthVocab struct {
-	routes         []string
-	services       []string
-	regions        []string
-	owners         []string
-	internalDomain string
-	cursorParams   []string
-	nodePrefix     string
-	recordPrefix   string
-	schemaStyle    string
-	breadcrumbs    bool
+	routes          []string
+	services        []string
+	regions         []string
+	owners          []string
+	internalDomain  string
+	cursorParams    []string
+	nodePrefix      string
+	recordPrefix    string
+	schemaStyle     string
+	breadcrumbs     bool
+	hideBreadcrumbs bool
 }
 
 // Validate enforces fail-fast bounds and strict character allowlists.
@@ -187,6 +189,7 @@ func resolveLabyrinthVocab(cfg *LabyrinthConfig) labyrinthVocab {
 		v.schemaStyle = cfg.SchemaStyle
 	}
 	v.breadcrumbs = cfg.Breadcrumbs
+	v.hideBreadcrumbs = cfg.HideBreadcrumbs
 	return v
 }
 

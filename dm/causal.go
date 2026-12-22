@@ -215,7 +215,7 @@ func (l *labyrinth) serveCausalReplay(w http.ResponseWriter, r *http.Request, pr
 	status, label := http.StatusOK, "updated"
 	if r.Method == http.MethodPost {
 		status, label = http.StatusCreated, "created"
-		w.Header().Set("Location", prefix+"/v1/records/"+id)
+		w.Header().Set("Location", causalLocation(prefix, r.URL.Path, id))
 	}
 	writeJSON(w, status, map[string]any{"status": label, "id": id, "rev": rev, "record": rec, "links": links})
 }
@@ -227,7 +227,7 @@ func (l *labyrinth) handleCausalRead(w http.ResponseWriter, r *http.Request, pre
 		return
 	}
 	if raw, has := extractCursorWithParams(r.URL.Query(), l.vocab.cursorParams); has && rev > 0 {
-		if d, ok := l.codec.open(raw, cid, now); ok && d < clampDepthCap(l.depthCap) && (rev+int(d))%4 == 0 {
+		if d, ok := l.codec.open(raw, cid, now); ok && d < clampDepthCap(l.depthCap) && shouldRedirectCausal(cid, rev, d, r.URL.Path) {
 			if links, ok := buildLinks(l.codec, prefix, cid, d+1, nodeSeed(cid, d+1, r.URL.Path), now, l.vocab); ok && len(links) > 0 {
 				w.Header().Set("Location", links[0])
 				writeJSON(w, http.StatusSeeOther, map[string]any{"status": "redirect", "rev": rev, "location": links[0]})
