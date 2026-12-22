@@ -194,3 +194,56 @@ A=""
 echo "---"
 cat "$WORK/hook.log"
 cat "$WORK/dm.log"
+
+# Extended v1.9.0 E2E: CONTROL_KEY, POLICIES_CONFIG, signed webhook, verify-token, decide, reset-breach & gauges
+CTRL_KEY="ctrlctrlctrlctrlctrlctrlctrlctrl"
+SIGN_SEC="signsignsignsignsignsignsignsign"
+cat > "$WORK/lures.json" <<'J'
+{"version":1,"defaults":{"content_type":"application/json","canary_ttl_hours":720,"labyrinth_depth_cap":20},"seeded_sources":["prod-db-canary"],"labyrinth":{"stateful_causality":true},"lures":[{"id":"env","path":"/.env","method":"GET","status":200,"content_type":"text/plain","canary":{"inject":true,"placeholder":"{{CANARY_TOKEN}}"},"body_lines":["TOKEN={{CANARY_TOKEN}}"]}]}
+J
+cat > "$WORK/policies.json" <<'J'
+{"tainted_ttl_minutes":15,"breach_ttl_minutes":30,"routes":[{"path":"/api/v1/export","methods":["POST"],"bound_sources":["prod-db-canary"],"breach_action":"step_up","enforce":false}]}
+J
+cat > "$WORK/sig_hook.py" <<'P'
+import http.server as h, sys
+class H(h.BaseHTTPRequestHandler):
+    def do_POST(s):
+        _ = s.rfile.read(int(s.headers.get("Content-Length", "0")))
+        print("SIG=" + s.headers.get("X-DecoyMesh-Signature", ""), flush=True)
+        s.send_response(200); s.end_headers()
+    def log_message(s, *a): pass
+h.ThreadingHTTPServer(("127.0.0.1", 18086), H).serve_forever()
+P
+python3 "$WORK/sig_hook.py" > "$WORK/sig.log" 2>&1 &
+A=$!
+MINT_JSON="$(LURES_CONFIG="$WORK/lures.json" "$DM_BIN" -mint prod-db-canary -host 127.0.0.1:18084)"
+SEED_TOK="$(printf '%s' "$MINT_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+LISTEN_ADDR="127.0.0.1:18084" METRICS_ADDR="127.0.0.1:18085" WEBHOOK_URL="http://127.0.0.1:18086/" \
+  CONTROL_KEY="$CTRL_KEY" WEBHOOK_SIGNING_SECRET="$SIGN_SEC" \
+  LURES_CONFIG="$WORK/lures.json" POLICIES_CONFIG="$WORK/policies.json" \
+  "$DM_BIN" > "$WORK/dm2.log" 2>&1 &
+D=$!
+sleep 0.5
+# EDGE_KEY must be rejected (401) when CONTROL_KEY is configured.
+C401="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Edge-Key: $EDGE_KEY" -d '{"ip":"198.51.100.7","path":"/api/v1/export"}' http://127.0.0.1:18084/internal/decide)"
+[ "$C401" = "401" ] || { echo "FAIL: expected 401 with EDGE_KEY when CONTROL_KEY set, got $C401" >&2; exit 1; }
+# verify-token catches seeded canary and opens BREACH_ACTIVE.
+VT="$(curl -sf -X POST -H "X-Control-Key: $CTRL_KEY" -d "{\"token\":\"$SEED_TOK\",\"ip\":\"203.0.113.50\",\"path\":\"/api/v1/users\"}" http://127.0.0.1:18084/internal/verify-token)"
+echo "$VT" | grep -q '"seeded":true' || { echo "FAIL: verify-token unexpected: $VT" >&2; exit 1; }
+# Different clean IP requesting /api/v1/export/ (trailing slash!) must receive STEP_UP.
+DC="$(curl -sf -X POST -H "X-Control-Key: $CTRL_KEY" -d '{"ip":"198.51.100.99","method":"POST","path":"/api/v1/export/"}' http://127.0.0.1:18084/internal/decide)"
+echo "$DC" | grep -q '"verdict":"STEP_UP"' || { echo "FAIL: decide unexpected: $DC" >&2; exit 1; }
+# Prometheus gauges reflect live breach state.
+METRICS="$(curl -sf http://127.0.0.1:18085/metrics)"
+echo "$METRICS" | grep -q '^decoymesh_active_breaches 1$' || { echo "FAIL: missing active_breaches gauge" >&2; exit 1; }
+# reset-breach clears BREACH_ACTIVE back to ALLOW.
+curl -sf -X POST -H "X-Control-Key: $CTRL_KEY" -d '{"all":true}' http://127.0.0.1:18084/internal/reset-breach > /dev/null
+DC2="$(curl -sf -X POST -H "X-Control-Key: $CTRL_KEY" -d '{"ip":"198.51.100.99","method":"POST","path":"/api/v1/export"}' http://127.0.0.1:18084/internal/decide)"
+echo "$DC2" | grep -q '"verdict":"ALLOW"' || { echo "FAIL: decide after reset unexpected: $DC2" >&2; exit 1; }
+sleep 0.4
+grep -q '^SIG=t=.*,v1=' "$WORK/sig.log" || { echo "FAIL: missing HMAC webhook signature" >&2; exit 1; }
+echo "v1.9 control-plane e2e: OK"
+kill "$D" "$A" 2>/dev/null || true
+wait "$D" "$A" 2>/dev/null || true
+D=""
+A=""

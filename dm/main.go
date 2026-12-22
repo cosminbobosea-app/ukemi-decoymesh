@@ -28,6 +28,7 @@ type server struct {
 	keys        keyring
 	edgeKey     string
 	prevEdgeKey string
+	controlKey  string
 	alerts      *aggregator
 	hits        *hitAggregator
 	lab         *labyrinth
@@ -211,18 +212,9 @@ func main() {
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	cl := compileLures(cfg)
-	var m *metrics
-	var metricsSrv *http.Server
-	var metricsLn net.Listener
-	if metricsAddr := os.Getenv("METRICS_ADDR"); metricsAddr != "" {
-		if err := validateMetricsAddr(metricsAddr, os.Getenv("METRICS_ALLOW_NON_LOOPBACK") == "1"); err != nil {
-			log.Fatal(err)
-		}
-		if metricsLn, err = net.Listen("tcp", metricsAddr); err != nil {
-			log.Fatalf("METRICS_ADDR: %v", err)
-		}
-		m = newMetrics(cl, version)
-		metricsSrv = newMetricsServer(metricsAddr, m)
+	m, metricsSrv, metricsLn, err := initMetricsServer(cl, version)
+	if err != nil {
+		log.Fatal(err)
 	}
 	mainLn, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -237,7 +229,8 @@ func main() {
 	}
 	go func() { g.deliver(webhookURL); close(deliverDone) }()
 	tp, d := newReplayTarpit(cfg.EffectiveReplayDelayMS(), m), mustInitDecisionEngine(m)
-	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, alerts: g, hits: h, lab: l, lures: cl, metrics: m, tarpit: tp, decide: d}
+	wireRuntimeGauges(m, d, l)
+	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, controlKey: mustLoadControlKey(edge), alerts: g, hits: h, lab: l, lures: cl, metrics: m, tarpit: tp, decide: d}
 	s := &http.Server{
 		Addr: addr, Handler: http.MaxBytesHandler(srv, 4<<10),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,

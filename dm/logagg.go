@@ -47,72 +47,105 @@ func (h *hitAggregator) logger() *slog.Logger {
 	return slog.Default()
 }
 
-// rollWindow resets the per-minute budget and reports any suppressed hits.
-func (h *hitAggregator) rollWindow(now time.Time) {
+type hitLogEvent struct {
+	lure       string
+	path       string
+	ipHash     string
+	count      int
+	suppressed int
+}
+
+func (h *hitAggregator) emitEvents(events []hitLogEvent) {
+	if len(events) == 0 {
+		return
+	}
+	lg := h.logger()
+	for _, ev := range events {
+		switch {
+		case ev.suppressed > 0:
+			lg.Info("decoy_hit", "suppressed", ev.suppressed)
+		case ev.count > 0:
+			lg.Info("decoy_hit", "lure", ev.lure, "path", ev.path, "ip_hash", ev.ipHash, "count", ev.count)
+		default:
+			lg.Info("decoy_hit", "lure", ev.lure, "path", ev.path, "ip_hash", ev.ipHash)
+		}
+	}
+}
+
+// rollWindow resets the per-minute budget and appends any suppressed summary event.
+func (h *hitAggregator) rollWindow(now time.Time, out *[]hitLogEvent) {
 	if h.reset.IsZero() {
 		h.reset, h.budget = now, maxHitLogsPerMin
 		return
 	}
 	if now.Sub(h.reset) >= hitWindow {
 		if h.suppressed > 0 {
-			h.logger().Info("decoy_hit", "suppressed", h.suppressed)
+			*out = append(*out, hitLogEvent{suppressed: h.suppressed})
 			h.suppressed = 0
 		}
 		h.reset, h.budget = now, maxHitLogsPerMin
 	}
 }
 
-func (h *hitAggregator) remove(el *list.Element) {
+func (h *hitAggregator) remove(el *list.Element, out *[]hitLogEvent) {
 	e := h.lru.Remove(el).(*hitEntry)
 	delete(h.byKey, e.key)
 	if e.extra == 0 {
 		return
 	}
 	if h.budget > 0 {
-		h.logger().Info("decoy_hit", "lure", e.lure, "path", e.path, "ip_hash", e.ipHash, "count", e.extra)
+		*out = append(*out, hitLogEvent{lure: e.lure, path: e.path, ipHash: e.ipHash, count: e.extra})
 		h.budget--
 		return
 	}
 	h.suppressed += e.extra
 }
 
-// record logs the first hit per key immediately and aggregates repeats within hitWindow.
+// record logs the first hit per key immediately (outside mutex) and aggregates repeats.
 func (h *hitAggregator) record(lure, path, ipHash string, now time.Time) {
+	var events []hitLogEvent
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.rollWindow(now)
+	h.rollWindow(now, &events)
 	key := lure + "|" + path + "|" + ipHash
 	if el, ok := h.byKey[key]; ok {
 		if now.Sub(el.Value.(*hitEntry).start) < hitWindow {
 			el.Value.(*hitEntry).extra++
 			h.lru.MoveToFront(el)
+			h.mu.Unlock()
+			h.emitEvents(events)
 			return
 		}
-		h.remove(el)
+		h.remove(el, &events)
 	}
 	if h.budget <= 0 {
 		// Global log budget exhausted: count in O(1) without growing LRU under floods.
 		h.suppressed++
+		h.mu.Unlock()
+		h.emitEvents(events)
 		return
 	}
 	if h.lru.Len() >= maxHitEntries {
-		h.remove(h.lru.Back())
+		h.remove(h.lru.Back(), &events)
 	}
 	e := &hitEntry{key: key, lure: lure, path: path, ipHash: ipHash, start: now}
 	h.byKey[key] = h.lru.PushFront(e)
-	h.logger().Info("decoy_hit", "lure", lure, "path", path, "ip_hash", ipHash)
+	events = append(events, hitLogEvent{lure: lure, path: path, ipHash: ipHash})
 	h.budget--
+	h.mu.Unlock()
+	h.emitEvents(events)
 }
 
 func (h *hitAggregator) flush(now time.Time) {
+	var events []hitLogEvent
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.rollWindow(now)
+	h.rollWindow(now, &events)
 	for el := h.lru.Front(); el != nil; {
 		next := el.Next()
 		if now.Sub(el.Value.(*hitEntry).start) >= hitWindow {
-			h.remove(el)
+			h.remove(el, &events)
 		}
 		el = next
 	}
+	h.mu.Unlock()
+	h.emitEvents(events)
 }

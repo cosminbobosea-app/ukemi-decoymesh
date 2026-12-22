@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"time"
 )
 
 // validateMetricsAddr enforces loopback-only binding unless explicitly overridden.
@@ -48,6 +47,9 @@ type metrics struct {
 	tarpitBypassed     atomic.Uint64
 	decideVerdicts     map[string]*atomic.Uint64
 	verifyHits         map[string]*atomic.Uint64
+	breachesFn         func() int
+	taintedFn          func() int
+	causalFn           func() int
 	version            string
 }
 
@@ -181,26 +183,6 @@ func (m *metrics) incVerifyTokenHit(result string) {
 	}
 }
 
-func escapePromLabel(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	return strings.ReplaceAll(s, "\n", `\n`)
-}
-
-func writeLureSeries(b *strings.Builder, name, help string, lures []string, src map[string]*atomic.Uint64) {
-	fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s counter\n", name, help, name)
-	for _, lure := range lures {
-		fmt.Fprintf(b, "%s{lure=\"%s\"} %d\n", name, escapePromLabel(lure), src[lure].Load())
-	}
-}
-
-func writeLabelSeries(b *strings.Builder, name, help, label string, keys []string, src map[string]*atomic.Uint64) {
-	fmt.Fprintf(b, "# HELP %s %s\n# TYPE %s counter\n", name, help, name)
-	for _, k := range keys {
-		fmt.Fprintf(b, "%s{%s=\"%s\"} %d\n", name, label, escapePromLabel(k), src[k].Load())
-	}
-}
-
 func (m *metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/metrics" || r.Method != http.MethodGet {
 		http.NotFound(w, r)
@@ -220,20 +202,11 @@ func (m *metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "# HELP decoymesh_tarpit_bypassed_total Total verified canary replays that bypassed the tarpit when concurrency cap was saturated.\n# TYPE decoymesh_tarpit_bypassed_total counter\ndecoymesh_tarpit_bypassed_total %d\n", m.tarpitBypassed.Load())
 	writeLabelSeries(&b, "decoymesh_decide_verdicts_total", "Total /internal/decide verdicts returned.", "verdict", decideVerdictLabels, m.decideVerdicts)
 	writeLabelSeries(&b, "decoymesh_verify_token_hits_total", "Total /internal/verify-token checks by result.", "result", verifyHitLabels, m.verifyHits)
+	writeGauge(&b, "decoymesh_active_breaches", "Active BREACH_ACTIVE seeded sources.", m.breachesFn)
+	writeGauge(&b, "decoymesh_tainted_ips", "Current tainted actor IPs in decision LRU.", m.taintedFn)
+	writeGauge(&b, "decoymesh_causal_sessions", "Active bounded causal labyrinth sessions.", m.causalFn)
 	fmt.Fprintf(&b, "# HELP decoymesh_info Static build metadata for DecoyMesh.\n# TYPE decoymesh_info gauge\ndecoymesh_info{version=\"%s\"} 1\n", escapePromLabel(m.version))
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(b.String()))
-}
-
-func newMetricsServer(addr string, m *metrics) *http.Server {
-	return &http.Server{
-		Addr:              addr,
-		Handler:           m,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       5 * time.Second,
-		WriteTimeout:      5 * time.Second,
-		IdleTimeout:       30 * time.Second,
-		MaxHeaderBytes:    4 << 10,
-	}
 }

@@ -196,7 +196,7 @@ func (s server) handleInternal(w http.ResponseWriter, r *http.Request) bool {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return true
 	}
-	if !s.validEdgeKey(r.Header.Get("X-Edge-Key")) {
+	if !s.validInternalAuth(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return true
 	}

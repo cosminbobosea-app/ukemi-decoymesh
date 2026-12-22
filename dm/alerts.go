@@ -3,16 +3,16 @@ package main
 import (
 	"container/list"
 	"log/slog"
-	"net/http"
 	"sync"
 	"time"
 )
 
 const (
-	window            = time.Minute
-	maxEntries        = 10000
-	maxPerMin         = 60 // global public-lure webhook rate cap
-	maxPriorityPerMin = 60 // reserved priority budget for seeded_sources
+	window               = time.Minute
+	maxEntries           = 10000
+	maxPerMin            = 60 // global public-lure webhook rate cap
+	maxPriorityPerMin    = 60 // reserved priority budget for seeded_sources
+	maxPerCanaryPriority = 5  // max priority alerts per canary_id per minute across rotating IPs
 )
 
 type alert struct {
@@ -45,6 +45,7 @@ type aggregator struct {
 	reset          time.Time
 	priorityBudget int
 	priorityReset  time.Time
+	canaryHits     map[string]int
 	log            *slog.Logger
 	dropReset      time.Time
 	dropLogged     bool
@@ -61,6 +62,7 @@ func newAggregator() *aggregator {
 		byKey:       map[string]*list.Element{},
 		out:         make(chan alert, 256),
 		priorityOut: make(chan alert, 64),
+		canaryHits:  map[string]int{},
 	}
 }
 
@@ -71,32 +73,24 @@ func (g *aggregator) logger() *slog.Logger {
 	return slog.Default()
 }
 
-// flushDrops emits one summary line for suppressed drop logs in the finished window.
-func (g *aggregator) flushDrops(now time.Time) {
+// flushDrops collects one summary event for suppressed drop logs in the finished window.
+func (g *aggregator) flushDrops(now time.Time, out *[]dropLogEvent) {
 	if g.droppedAlerts > 0 {
-		g.logger().Warn("alert_dropped",
-			"canary_id", g.lastDropCanary,
-			"count", g.droppedCount,
-			"dropped_alerts", g.droppedAlerts,
-		)
+		*out = append(*out, dropLogEvent{canary: g.lastDropCanary, count: g.droppedCount, dropped: g.droppedAlerts})
 	}
-	g.dropReset = now
-	g.dropLogged = false
-	g.droppedAlerts = 0
-	g.droppedCount = 0
-	g.lastDropCanary = ""
+	g.dropReset, g.dropLogged, g.droppedAlerts, g.droppedCount, g.lastDropCanary = now, false, 0, 0, ""
 }
 
-// recordDrop logs the first dropped alert per window and aggregates the rest.
-func (g *aggregator) recordDrop(a alert, now time.Time) {
+// recordDrop records drop metrics and aggregates drop log events without holding I/O under g.mu.
+func (g *aggregator) recordDrop(a alert, now time.Time, out *[]dropLogEvent) {
 	g.metrics.incAlertDropped()
 	if g.dropReset.IsZero() {
 		g.dropReset = now
 	} else if now.Sub(g.dropReset) >= window {
-		g.flushDrops(now)
+		g.flushDrops(now, out)
 	}
 	if !g.dropLogged {
-		g.logger().Warn("alert_dropped", "canary_id", a.Canary, "count", a.Count)
+		*out = append(*out, dropLogEvent{canary: a.Canary, count: a.Count})
 		g.dropLogged = true
 		return
 	}
@@ -105,8 +99,14 @@ func (g *aggregator) recordDrop(a alert, now time.Time) {
 	g.lastDropCanary = a.Canary
 }
 
-// emit assumes mu is held; never blocks on network.
+// emit assumes mu is held; never blocks on network or logging I/O.
 func (g *aggregator) emit(a alert, now time.Time) {
+	var drops []dropLogEvent
+	g.emitLocked(a, now, &drops)
+	g.emitDrops(drops)
+}
+
+func (g *aggregator) emitLocked(a alert, now time.Time, out *[]dropLogEvent) {
 	if a.Severity == "" {
 		if a.priority {
 			a.Severity = "critical"
@@ -123,106 +123,94 @@ func (g *aggregator) emit(a alert, now time.Time) {
 	}
 	if now.Sub(*reset) >= time.Minute {
 		*reset, *budget = now, capLimit
+		if a.priority {
+			clear(g.canaryHits)
+		}
+	}
+	if a.priority && a.Canary != "" && g.canaryHits[a.Canary] >= maxPerCanaryPriority {
+		g.recordDrop(a, now, out)
+		return
 	}
 	if *budget > 0 {
 		select {
 		case ch <- a:
 			*budget--
+			if a.priority && a.Canary != "" {
+				if g.canaryHits == nil {
+					g.canaryHits = map[string]int{}
+				}
+				g.canaryHits[a.Canary]++
+			}
 			return
 		default:
 		}
 	}
-	g.recordDrop(a, now)
+	g.recordDrop(a, now, out)
 }
 
-func (g *aggregator) remove(el *list.Element, now time.Time) {
+func (g *aggregator) remove(el *list.Element, now time.Time, out *[]dropLogEvent) {
 	e := g.lru.Remove(el).(*entry)
 	delete(g.byKey, e.a.Canary+"|"+e.a.IP)
 	if e.extra > 0 {
 		s := e.a
 		s.Event, s.Count = "canary_replay_summary", e.extra
-		g.emit(s, now)
+		g.emitLocked(s, now, out)
 	}
 }
 
 // add alerts immediately on first use and counts repeats.
 func (g *aggregator) add(a alert, now time.Time) {
+	var drops []dropLogEvent
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	key := a.Canary + "|" + a.IP
 	if el, ok := g.byKey[key]; ok {
 		if now.Sub(el.Value.(*entry).start) < window {
 			el.Value.(*entry).extra++
 			g.lru.MoveToFront(el)
+			g.mu.Unlock()
 			return
 		}
-		g.remove(el, now)
+		g.remove(el, now, &drops)
 	}
 	if g.lru.Len() >= maxEntries {
-		g.remove(g.lru.Back(), now)
+		g.remove(g.lru.Back(), now, &drops)
 	}
 	a.Count = 1
 	g.byKey[key] = g.lru.PushFront(&entry{a: a, start: now})
-	g.emit(a, now)
+	g.emitLocked(a, now, &drops)
+	g.mu.Unlock()
+	g.emitDrops(drops)
 }
 
 func (g *aggregator) flush(now time.Time) {
+	var drops []dropLogEvent
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	for el := g.lru.Front(); el != nil; {
 		next := el.Next()
 		if now.Sub(el.Value.(*entry).start) >= window {
-			g.remove(el, now)
+			g.remove(el, now, &drops)
 		}
 		el = next
 	}
 	if !g.dropReset.IsZero() && now.Sub(g.dropReset) >= window {
-		g.flushDrops(now)
+		g.flushDrops(now, &drops)
 	}
+	g.mu.Unlock()
+	g.emitDrops(drops)
 }
 
 // flushPending drains all remaining summary entries and suppressed drop logs on shutdown.
 func (g *aggregator) flushPending(now time.Time) {
+	var drops []dropLogEvent
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	for el := g.lru.Front(); el != nil; {
 		next := el.Next()
-		g.remove(el, now)
+		g.remove(el, now, &drops)
 		el = next
 	}
 	if g.droppedAlerts > 0 {
-		g.flushDrops(now)
+		g.flushDrops(now, &drops)
 	}
-}
-
-func (g *aggregator) deliver(url string) {
-	client := &http.Client{
-		Timeout:       3 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	outCh, prioCh := g.out, g.priorityOut
-	for outCh != nil || prioCh != nil {
-		if outCh == nil {
-			select {
-			case a, ok := <-prioCh:
-				if !ok {
-					return
-				}
-				g.deliverOne(client, url, a)
-			default:
-				return
-			}
-			continue
-		}
-		a, ok, fromPrio := recvAlert(prioCh, outCh)
-		if !ok {
-			if fromPrio {
-				prioCh = nil
-			} else {
-				outCh = nil
-			}
-			continue
-		}
-		g.deliverOne(client, url, a)
-	}
+	g.mu.Unlock()
+	g.emitDrops(drops)
 }
