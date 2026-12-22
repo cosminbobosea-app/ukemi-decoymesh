@@ -138,3 +138,5 @@ All v1.6.0 changes strictly preserve core invariants:
 | Over-broad workflow permissions for SLSA attestations | Violates least-privilege GitHub Actions posture | Keep top-level `permissions: contents: read`; elevate `id-token: write` and `attestations: write` strictly per `binaries` and `docker` jobs | Static YAML audit of `.github/workflows/release.yml` + `gh attestation verify` on tag |
 
 
+
+<!-- workspace-sync: 2026-12-22 -->

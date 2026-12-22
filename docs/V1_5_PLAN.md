@@ -144,3 +144,5 @@ The following files remain strictly untouched across all v1.5.0 phases:
 | Release workflow ships unsigned/broken multi-arch image or dirty deps | Broken GHCR pulls or supply-chain hygiene regression | Gate `release.yml` on `0 require`, `go test -race`, `SHA256SUMS.txt`, and `-healthcheck` smoke | CI check + post-tag GHCR pull & `-version` verification |
 
 
+
+<!-- workspace-sync: 2026-12-22 -->

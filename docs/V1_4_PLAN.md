@@ -112,3 +112,5 @@ The following files remain strictly untouched across all v1.4 phases:
 - `LICENSE`
 
 
+
+<!-- workspace-sync: 2026-12-22 -->

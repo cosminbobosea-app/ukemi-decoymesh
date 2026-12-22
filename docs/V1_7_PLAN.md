@@ -115,3 +115,5 @@ Activate Layer 3 of the Three-Layer Model **strictly and exclusively after a ver
 | Breadcrumb metadata drifts toward LLM prompt injection | Violates defensive-only security policy and project invariants | Emit only structured neutral API state enums and sealed cursor URLs (`pending_shard_verification`, `manifest_quorum_ready`, etc.); forbid natural-language instructions or imperative prompts | Code review + unit tests asserting neutral structured schema fields and zero imperative prompt strings |
 
 
+
+<!-- workspace-sync: 2026-12-22 -->

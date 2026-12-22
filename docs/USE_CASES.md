@@ -451,3 +451,5 @@ curl -sS -X POST http://127.0.0.1:8080/internal/reset-breach \
 3. `examples/webhooks/containment.py` validates the signature against the **exact raw body bytes** using constant-time `hmac.compare_digest` (rejecting unsigned or stale `> 300 s` requests with `401`) and triggers containment hooks strictly for `severity == "critical"`.
 4. Subsequent requests to critical route `X` receive `DENY` or `DECEIVE` (for tainted actors) or `STEP_UP` / `DENY` with `reason: "breach_active"` (bound `seeded_source`), while `decoymesh_decide_verdicts_total{verdict="allow|step_up|deny|deceive"}` tracks verdicts with zero PII.
 
+
+<!-- workspace-sync: 2026-12-22 -->
