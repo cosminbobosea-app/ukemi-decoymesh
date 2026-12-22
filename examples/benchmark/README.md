@@ -18,7 +18,7 @@ export LURES_CONFIG="$(pwd)/examples/lures/ai-agent-openapi.json"
 export METRICS_ADDR="127.0.0.1:9090"
 ```
 
-Start either the local Docker Compose stack (`http://127.0.0.1:8088`) or `./dm` directly on `127.0.0.1:8080`.
+Start either the local Docker Compose stack (`http://127.0.0.1:8088`) or `./dm/dm` directly on `127.0.0.1:8080`.
 
 ## 2. Run Offline Deterministic Mode (Zero API Keys)
 

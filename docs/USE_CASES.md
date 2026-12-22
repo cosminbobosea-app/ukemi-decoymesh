@@ -23,14 +23,14 @@ Multi-step agents that enumerate exposed specification and configuration files (
 
 ### Setup Steps
 
-1. **Generate secrets and select the AI-agent OpenAPI lure pack:**
+1. **Generate secrets and select the AI-agent OpenAPI lure pack (from `dm/`):**
 
 ```bash
 export DECOY_SECRET="$(openssl rand -hex 32)"
 export EDGE_KEY="$(openssl rand -hex 32)"
 export LISTEN_ADDR="127.0.0.1:8080"
 export WEBHOOK_URL="https://your-siem.example/hooks/decoymesh"
-export LURES_CONFIG="$(pwd)/examples/lures/ai-agent-openapi.json"
+export LURES_CONFIG="$(pwd)/../examples/lures/ai-agent-openapi.json"
 ```
 
 The pack in [`examples/lures/ai-agent-openapi.json`](../examples/lures/ai-agent-openapi.json) configures polymorphic JSON schemas, neutral state-machine breadcrumbs, and a bounded replay micro-tarpit:
