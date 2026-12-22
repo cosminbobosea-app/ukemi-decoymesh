@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -43,17 +44,21 @@ func healthzURL(listenAddr string) string {
 
 // runHealthcheck performs an HTTP GET against the local /healthz endpoint.
 func runHealthcheck(listenAddr string) error {
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := &http.Client{
+		Timeout:       2 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	resp, err := client.Get(healthzURL(listenAddr))
 	if err != nil {
 		return err
 	}
-	defer func() {
-		io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
-		resp.Body.Close()
-	}()
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("healthcheck returned status %d", resp.StatusCode)
+	}
+	if !strings.Contains(string(body), `"ok"`) {
+		return fmt.Errorf("healthcheck returned unexpected body")
 	}
 	return nil
 }

@@ -78,7 +78,7 @@ func (k keyring) check(tok string, now time.Time) (verdict, byte, string) {
 	}
 	id := hex.EncodeToString(b[3:10])
 	age := int(day(now)) - int(binary.BigEndian.Uint16(b))
-	if age < 0 || age > k.effectiveMaxAgeDays() {
+	if age < -1 || age > k.effectiveMaxAgeDays() {
 		return expired, b[2], id
 	}
 	return valid, b[2], id

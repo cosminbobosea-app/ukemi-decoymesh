@@ -145,7 +145,10 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	applyResponseHeaders(w, cl.evasion.respHeaders)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]string{"access_token": formatCanaryToken(s.keys.mint(3, now), cl.evasion.tokenPrefix)})
+	if r.Method == http.MethodHead {
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]string{"access_token": formatCanaryToken(s.keys.mint(3, now), cl.evasion.tokenPrefix)})
 }
 
 func main() {

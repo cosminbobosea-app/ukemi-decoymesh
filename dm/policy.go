@@ -47,7 +47,7 @@ func LoadPolicyConfig(path string) (*PolicyConfig, error) {
 		return nil, fmt.Errorf("open policies config: %w", err)
 	}
 	defer f.Close()
-	dec := json.NewDecoder(f)
+	dec := json.NewDecoder(io.LimitReader(f, 1<<20))
 	dec.DisallowUnknownFields()
 	var cfg PolicyConfig
 	if err := dec.Decode(&cfg); err != nil {
@@ -229,7 +229,9 @@ func hasPolicyDrift(rule *RoutePolicy, req decideRequest) bool {
 	if len(rule.RequiredHeaders) > 0 {
 		lower := make(map[string]string, len(req.Headers))
 		for k, v := range req.Headers {
-			lower[strings.ToLower(k)] = strings.TrimSpace(v)
+			if tv := strings.TrimSpace(v); tv != "" {
+				lower[strings.ToLower(k)] = tv
+			}
 		}
 		for _, h := range rule.RequiredHeaders {
 			if lower[strings.ToLower(h)] == "" {

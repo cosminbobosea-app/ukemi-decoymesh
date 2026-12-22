@@ -110,6 +110,7 @@ type mintOutput struct {
 func mintScheme(h string) string {
 	if h == "localhost" || strings.HasPrefix(h, "localhost:") ||
 		h == "127.0.0.1" || strings.HasPrefix(h, "127.0.0.1:") ||
+		h == "0.0.0.0" || strings.HasPrefix(h, "0.0.0.0:") ||
 		h == "[::1]" || strings.HasPrefix(h, "[::1]:") {
 		return "http"
 	}

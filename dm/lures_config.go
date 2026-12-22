@@ -58,7 +58,7 @@ func LoadLuresConfig(path string) (*LuresConfig, error) {
 		return nil, fmt.Errorf("open lures config: %w", err)
 	}
 	defer f.Close()
-	dec := json.NewDecoder(f)
+	dec := json.NewDecoder(io.LimitReader(f, 2<<20))
 	dec.DisallowUnknownFields()
 	var cfg LuresConfig
 	if err := dec.Decode(&cfg); err != nil {
@@ -149,6 +149,9 @@ func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]str
 		l.ContentType = defaultCT
 	}
 	if l.Canary.Inject {
+		if l.Method == "HEAD" {
+			return fmt.Errorf("lure %q: canary.inject cannot be true for HEAD method", l.ID)
+		}
 		if l.Canary.Placeholder == "" {
 			return fmt.Errorf("lure %q: canary.placeholder must not be empty when inject is true", l.ID)
 		}

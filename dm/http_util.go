@@ -241,7 +241,7 @@ func serveGraceful(
 	if deliverDone != nil {
 		select {
 		case <-deliverDone:
-		case <-time.After(5 * time.Second):
+		case <-time.After(10 * time.Second):
 		}
 	}
 	return serveErr

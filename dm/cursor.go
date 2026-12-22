@@ -93,7 +93,7 @@ func (c *cursorCodec) open(raw, expectedCanaryID string, now time.Time) (uint8, 
 	if len(raw) == 0 || len(raw) > maxCursorChars {
 		return 0, false
 	}
-	blob, err := base64.RawURLEncoding.DecodeString(raw)
+	blob, err := base64.RawURLEncoding.Strict().DecodeString(raw)
 	ns := c.aead.NonceSize()
 	if err != nil || len(blob) < ns+c.aead.Overhead()+cursorPlainLen {
 		return 0, false
@@ -110,7 +110,7 @@ func (c *cursorCodec) open(raw, expectedCanaryID string, now time.Time) (uint8, 
 		return 0, false
 	}
 	exp := int64(binary.BigEndian.Uint64(pt[2:10]))
-	if now.Unix() > exp {
+	if now.Unix() > exp || exp > now.Add(cursorTTL+time.Minute).Unix() {
 		return 0, false
 	}
 	gotID := hex.EncodeToString(pt[10:17])
