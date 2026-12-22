@@ -142,3 +142,5 @@ The following files remain strictly untouched across all v1.5.0 phases:
 | `/healthz` exposed through Nginx or logs noisy `decoy_hit` events | Internal probe leaks externally or pollutes defender telemetry | Never emit `/healthz` in Nginx templates; reject `"/healthz"` in `validateLure()`; bypass logger/alerts | `dm/nginx_test.go`, `dm/lures_config_test.go`, and `dm/main_test.go` assertions |
 | `LureDefaults` changes break existing `lures.example.json` | Existing v1.3/v1.4 deployments fail startup | Map `0` to v1.4 defaults (`720` hours, `20` depth); validate bounds `24..2160` and `1..20` | Load & test `lures.example.json` + boundary tests in `dm/lures_config_test.go` |
 | Release workflow ships unsigned/broken multi-arch image or dirty deps | Broken GHCR pulls or supply-chain hygiene regression | Gate `release.yml` on `0 require`, `go test -race`, `SHA256SUMS.txt`, and `-healthcheck` smoke | CI check + post-tag GHCR pull & `-version` verification |
+
+
