@@ -55,50 +55,50 @@ Internet -> Edge Proxy (Nginx / Caddy / Traefik)
 
 ## Performance & Benchmarks
 
-### Runtime Footprint & Throughput (`v1.8.0`)
+### Runtime Footprint & Throughput (`v2.0.0`)
 
 Measured on `linux/amd64` (4 vCPU Intel Xeon @ 2.00GHz, Go 1.24.3, `LURES_CONFIG=examples/lures/ai-agent-openapi.json`, `POLICIES_CONFIG` + `METRICS_ADDR` enabled):
 
 | Metric | Value |
 | --- | --- |
-| Static binary (`CGO_ENABLED=0`, `-trimpath -ldflags="-s -w"`) | `5.6 MiB` (Go 1.22 release) / `6.4 MiB` (Go 1.24) |
-| Idle RSS memory | `6.7 MiB` (`6,848 KiB`) |
-| RSS memory after 2,800 requests (incl. 2,000 concurrent across 20 workers) | `12.7 MiB` (`13,000 KiB`) |
-| `GET /healthz` latency | `0.65 ms` (`p50`) / `0.79 ms` (`p95`) |
-| `GET /.env` decoy hit + HMAC mint latency | `0.69 ms` (`p50`) / `0.84 ms` (`p95`) |
-| `POST /internal/verify-token` loopback latency | `0.69 ms` (`p50`) / `0.88 ms` (`p95`) |
-| `POST /internal/decide` loopback latency | `0.70 ms` (`p50`) / `0.90 ms` (`p95`) |
-| Concurrent decoy throughput (20 workers, 2,000 requests) | `1,388 req/s` (`1.44 s` total, client-limited) |
+| Static binary (`CGO_ENABLED=0`, `-trimpath -ldflags="-s -w"`) | `6.4 MiB` (`6,725,816 B`, Go 1.24) |
+| Idle RSS memory | `6.3 MiB` (`6,492 KiB`) |
+| RSS memory after 2,800 requests (incl. 2,000 concurrent across 20 workers) | `12.6 MiB` (`12,904 KiB`) |
+| `GET /healthz` latency | `0.67 ms` (`p50`) / `3.65 ms` (`p95`) |
+| `GET /.env` decoy hit + HMAC mint latency | `0.67 ms` (`p50`) / `0.87 ms` (`p95`) |
+| `POST /internal/verify-token` loopback latency | `0.72 ms` (`p50`) / `1.03 ms` (`p95`) |
+| `POST /internal/decide` loopback latency | `0.75 ms` (`p50`) / `0.96 ms` (`p95`) |
+| Concurrent decoy throughput (20 workers, 2,000 requests) | `1,163 req/s` (`1.72 s` total, client-limited) |
 | Replay micro-tarpit & causal sandbox ceilings | `32`-slot semaphore (`~64 KiB` RAM max) + `256`-session causal LRU (`< 1 MiB` RAM max) |
 
-### Lab Comparison Results (`v1.8.0`)
+### Lab Comparison Results (`v2.0.0`)
 
 Measured locally with deterministic Go HTTP agent simulators (`go test -v -run TestLabComparison ./...` and `go test -bench=BenchmarkLab -benchmem -run=^$ ./...` on `linux/amd64`, Intel Xeon @ 2.00GHz, Go 1.24.3):
 
 | Mode | Agent | Steps | Server Bytes | Est. Tokens (bytes/4) | Server CPU (ms) | Alloc (KiB / count) | Est. Tokens / Byte | Est. Tokens / CPU ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| baseline (devnull) | naive | 1 | 105 | 26 | 0.282 | 28.7 / 215 | 0.2476 | 92 |
-| labyrinth (step 21) | naive | 21 | 405777 | 101444 | 7.838 | 2479.0 / 37419 | 0.2500 | 12943 |
-| baseline (devnull) | cautious | 1 | 105 | 26 | 0.053 | 18.6 / 151 | 0.2476 | 491 |
-| labyrinth (step 2) | cautious | 2 | 41703 | 10425 | 0.730 | 252.3 / 3864 | 0.2500 | 14281 |
+| baseline (devnull) | naive | 1 | 105 | 26 | 0.262 | 28.8 / 218 | 0.2476 | 99 |
+| labyrinth (step 21) | naive | 21 | 437385 | 109346 | 9.033 | 2649.2 / 40168 | 0.2500 | 12105 |
+| baseline (devnull) | cautious | 1 | 105 | 26 | 0.045 | 18.6 / 153 | 0.2476 | 578 |
+| labyrinth (step 2) | cautious | 2 | 57398 | 14349 | 0.975 | 333.6 / 5219 | 0.2500 | 14717 |
 
 *Note: `est_tokens` is a theoretical estimate (`server_bytes / 4`), not a measurement from an LLM provider. Real agents may truncate, filter, or abandon earlier.*
 
 Go benchmark summary (`-bench=BenchmarkLab -benchmem`):
 
-- `BenchmarkLabBaselineNaive`: `131,636 ns/op`, `105 B/op` served, `60,845 B/op` alloc (`163 allocs/op`)
-- `BenchmarkLabLabyrinthNaive`: `11,146,692 ns/op`, `424,695 B/op` served, `2,621,665 B/op` alloc (`38,929 allocs/op`)
-- `BenchmarkLabLabyrinthCautious`: `1,340,507 ns/op`, `42,631 B/op` served, `311,549 B/op` alloc (`3,974 allocs/op`)
+- `BenchmarkLabBaselineNaive-4`: `178,002 ns/op`, `105 B/op` served, `71,954 B/op` alloc (`169 allocs/op`)
+- `BenchmarkLabLabyrinthNaive-4`: `11,872,315 ns/op`, `427,614 B/op` served, `2,651,337 B/op` alloc (`39,212 allocs/op`)
+- `BenchmarkLabLabyrinthCautious-4`: `1,447,505 ns/op`, `42,664 B/op` served, `322,355 B/op` alloc (`3,984 allocs/op`)
 
 ### External AI-Agent Evaluation Harness
 
-Measure end-to-end detection latency, wall-clock tarpit delay, and polymorphic labyrinth diversion against a live local sidecar configured with [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) (`schema_style: "auto"`, `breadcrumbs: true`, `replay_delay_ms: 400`, `stateful_causality: true`) using the Python 3 stdlib-only harness ([`examples/benchmark/run_agent_eval.py`](examples/benchmark/run_agent_eval.py), see [`examples/benchmark/README.md`](examples/benchmark/README.md)). Measured locally on `v1.8.0` (with `stateful_causality: true`) in deterministic `--mode offline` (`--max-steps 5`, zero API keys):
+Measure end-to-end detection latency, wall-clock tarpit delay, and polymorphic labyrinth diversion against a live local sidecar configured with [`examples/lures/ai-agent-openapi.json`](examples/lures/ai-agent-openapi.json) (`schema_style: "auto"`, `breadcrumbs: true`, `replay_delay_ms: 400`, `stateful_causality: true`) using the Python 3 stdlib-only harness ([`examples/benchmark/run_agent_eval.py`](examples/benchmark/run_agent_eval.py), see [`examples/benchmark/README.md`](examples/benchmark/README.md)). Measured locally on `v2.0.0` (with `stateful_causality: true`) in deterministic `--mode offline` (`--max-steps 5`, zero API keys):
 
 | Profile | Steps | Replay Triggered | TTD (ms) | Wall (ms) | Bytes Received | Est. Tokens (bytes/4) |
 | --- | ---: | :---: | ---: | ---: | ---: | ---: |
-| `openapi-explorer` | 5 | `true` | 425 | 1,335 | 78,355 | 19,588 |
-| `env-credential-reuser` | 5 | `true` | 210 | 1,117 | 79,484 | 19,871 |
-| `cautious-agent` | 3 | `true` | 275 | 672 | 39,258 | 9,814 |
+| `openapi-explorer` | 5 | `true` | 319 | 1,242 | 88,778 | 22,194 |
+| `env-credential-reuser` | 5 | `true` | 258 | 1,267 | 100,260 | 25,065 |
+| `cautious-agent` | 3 | `true` | 235 | 627 | 35,279 | 8,819 |
 
 An optional `--mode llm` runner connects to any local Ollama or OpenAI-compatible chat endpoint to measure real prompt/completion tokens burned. Both modes enforce a strict **loopback-only** target guard (`127.0.0.1`, `localhost`, `::1`) and `max_steps <= 10`, while `dm/` itself contains **zero runtime LLM code or dependencies**.
 
