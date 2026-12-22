@@ -136,3 +136,5 @@ All v1.6.0 changes strictly preserve core invariants:
 | `dm/nginx.go` extraction alters `-nginx` output | Breaks existing v1.0–v1.5 deployments | Pure move without template edits; keep byte-for-byte snapshot assertions for single/dual prefix & shadow modes | Existing + snapshot tests in `dm/nginx_test.go` and `bash e2e.sh` |
 | Oversized `examples/demo/demo.gif` bloats repo clones | Slow fetches and poor mobile/screen-reader UX | Cap `demo.gif` strictly `< 1.5 MB` via palette/fps optimization; keep full text walkthrough per `ACCESSIBILITY.md` | File-size check (`< 1572864` bytes) + `README.md` link check |
 | Over-broad workflow permissions for SLSA attestations | Violates least-privilege GitHub Actions posture | Keep top-level `permissions: contents: read`; elevate `id-token: write` and `attestations: write` strictly per `binaries` and `docker` jobs | Static YAML audit of `.github/workflows/release.yml` + `gh attestation verify` on tag |
+
+
