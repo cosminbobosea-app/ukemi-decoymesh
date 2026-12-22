@@ -305,6 +305,8 @@ Contributions are welcome within the zero-dependency Go stdlib and defensive-onl
 - **Kubernetes Helm chart** ([#6](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/6)): wraps [`examples/k8s/deployment-sidecar.yaml`](examples/k8s/deployment-sidecar.yaml) with configurable `lures.json` values, optional `ServiceMonitor`, and strict PodSecurity defaults.
 - **Envoy and HAProxy reverse-proxy configs** ([#7](https://github.com/cosminbobosea-app/ukemi-decoymesh/issues/7)): exact decoy path matching, static `429` handling, fail-open outage fallback, and `-shadow` observation mode.
 
+For the complete backlog of remaining technical items, hardening proposals, out-of-band canary generators, and research frontiers (built only if validated by community demand), see [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
 Before contributing, review [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), [SECURITY.md](SECURITY.md), and [ACCESSIBILITY.md](ACCESSIBILITY.md).
 
 ## License
