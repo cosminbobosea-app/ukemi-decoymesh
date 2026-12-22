@@ -13,19 +13,15 @@ import (
 )
 
 func selectProxyMode(nginx, caddy, traefik bool) (string, error) {
-	n := 0
-	mode := ""
+	n, mode := 0, ""
 	if nginx {
-		n++
-		mode = "nginx"
+		n, mode = n+1, "nginx"
 	}
 	if caddy {
-		n++
-		mode = "caddy"
+		n, mode = n+1, "caddy"
 	}
 	if traefik {
-		n++
-		mode = "traefik"
+		n, mode = n+1, "traefik"
 	}
 	if n > 1 {
 		return "", fmt.Errorf("flags -nginx, -caddy, and -traefik are mutually exclusive")
@@ -59,8 +55,8 @@ func parseBearerToken(auth string) string {
 	return auth
 }
 
-// extractRequestToken checks common API credential vectors in deterministic priority order.
-func extractRequestToken(r *http.Request) string {
+// extractRequestTokens returns all unique non-empty API credential candidates in priority order.
+func extractRequestTokens(r *http.Request) []string {
 	candidates := []string{
 		parseBearerToken(r.Header.Get("Authorization")),
 		r.Header.Get("X-API-Key"),
@@ -71,13 +67,44 @@ func extractRequestToken(r *http.Request) string {
 		q := r.URL.Query()
 		candidates = append(candidates, q.Get("api_key"), q.Get("token"))
 	}
+	out := make([]string, 0, len(candidates))
+	seen := make(map[string]struct{}, len(candidates))
 	for _, c := range candidates {
 		c = strings.TrimSpace(c)
-		if c != "" && len(c) <= maxRequestTokenLen {
-			return c
+		if c == "" || len(c) > maxRequestTokenLen {
+			continue
+		}
+		if _, dup := seen[c]; dup {
+			continue
+		}
+		seen[c] = struct{}{}
+		out = append(out, c)
+	}
+	return out
+}
+
+// extractRequestToken returns the highest-priority credential candidate for compatibility.
+func extractRequestToken(r *http.Request) string {
+	toks := extractRequestTokens(r)
+	if len(toks) == 0 {
+		return ""
+	}
+	return toks[0]
+}
+
+// checkRequestTokens checks all credential candidates and returns the first valid match (or first expired).
+func checkRequestTokens(r *http.Request, keys keyring, tokenPrefix string, now time.Time) (verdict, byte, string) {
+	v, origin, id := invalid, byte(0), ""
+	for _, rawTok := range extractRequestTokens(r) {
+		cv, co, cid := keys.check(stripTokenPrefix(rawTok, tokenPrefix), now)
+		if cv == valid {
+			return cv, co, cid
+		}
+		if cv == expired && v == invalid {
+			v, origin, id = cv, co, cid
 		}
 	}
-	return ""
+	return v, origin, id
 }
 
 // extractRightmostIP returns the rightmost valid IP from X-Forwarded-For (appended by the trusted proxy).
@@ -204,6 +231,9 @@ func serveGraceful(
 	if g != nil {
 		g.flushPending(now)
 		close(g.out)
+		if g.priorityOut != nil {
+			close(g.priorityOut)
+		}
 	}
 	if h != nil {
 		h.flush(now)

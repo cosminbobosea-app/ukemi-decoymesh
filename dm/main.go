@@ -96,8 +96,7 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	tok := stripTokenPrefix(extractRequestToken(r), cl.evasion.tokenPrefix)
-	v, origin, id := s.keys.check(tok, now)
+	v, origin, id := checkRequestTokens(r, s.keys, cl.evasion.tokenPrefix, now)
 	ipHash := s.keys.ipHash(ip, now)
 	s.metrics.incHit(lureName)
 	if s.hits != nil {
@@ -229,7 +228,11 @@ func main() {
 	g, h, l := newAggregator(), newHitAggregator(nil), newLabyrinthWithConfig(keys, cfg.EffectiveDepthCap(), cfg.EffectiveLabyrinth())
 	g.metrics, g.signingSecret, l.metrics = m, mustLoadWebhookSigningSecret(), m
 	deliverDone := make(chan struct{})
-	go func() { g.deliver(os.Getenv("WEBHOOK_URL")); close(deliverDone) }()
+	webhookURL := os.Getenv("WEBHOOK_URL")
+	if err := validateWebhookURL(webhookURL); err != nil {
+		log.Fatal(err)
+	}
+	go func() { g.deliver(webhookURL); close(deliverDone) }()
 	tp, d := newReplayTarpit(cfg.EffectiveReplayDelayMS(), m), mustInitDecisionEngine(m)
 	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, alerts: g, hits: h, lab: l, lures: cl, metrics: m, tarpit: tp, decide: d}
 	s := &http.Server{

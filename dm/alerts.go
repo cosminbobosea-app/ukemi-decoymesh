@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"container/list"
-	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -43,6 +40,7 @@ type aggregator struct {
 	lru            *list.List
 	byKey          map[string]*list.Element
 	out            chan alert
+	priorityOut    chan alert
 	budget         int
 	reset          time.Time
 	priorityBudget int
@@ -58,7 +56,12 @@ type aggregator struct {
 }
 
 func newAggregator() *aggregator {
-	return &aggregator{lru: list.New(), byKey: map[string]*list.Element{}, out: make(chan alert, 256)}
+	return &aggregator{
+		lru:         list.New(),
+		byKey:       map[string]*list.Element{},
+		out:         make(chan alert, 256),
+		priorityOut: make(chan alert, 64),
+	}
 }
 
 func (g *aggregator) logger() *slog.Logger {
@@ -114,16 +117,16 @@ func (g *aggregator) emit(a alert, now time.Time) {
 	if a.TS == "" {
 		a.TS = now.UTC().Format(time.RFC3339)
 	}
-	budget, reset, capLimit := &g.budget, &g.reset, maxPerMin
+	budget, reset, capLimit, ch := &g.budget, &g.reset, maxPerMin, g.out
 	if a.priority {
-		budget, reset, capLimit = &g.priorityBudget, &g.priorityReset, maxPriorityPerMin
+		budget, reset, capLimit, ch = &g.priorityBudget, &g.priorityReset, maxPriorityPerMin, g.priorityOut
 	}
 	if now.Sub(*reset) >= time.Minute {
 		*reset, *budget = now, capLimit
 	}
 	if *budget > 0 {
 		select {
-		case g.out <- a:
+		case ch <- a:
 			*budget--
 			return
 		default:
@@ -194,36 +197,32 @@ func (g *aggregator) flushPending(now time.Time) {
 
 func (g *aggregator) deliver(url string) {
 	client := &http.Client{
-		Timeout: 3 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+		Timeout:       3 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	for a := range g.out {
-		if url == "" {
+	outCh, prioCh := g.out, g.priorityOut
+	for outCh != nil || prioCh != nil {
+		if outCh == nil {
+			select {
+			case a, ok := <-prioCh:
+				if !ok {
+					return
+				}
+				g.deliverOne(client, url, a)
+			default:
+				return
+			}
 			continue
 		}
-		body, _ := json.Marshal(a)
-		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
-		if err != nil {
-			slog.Error("webhook_failed", "canary_id", a.Canary)
+		a, ok, fromPrio := recvAlert(prioCh, outCh)
+		if !ok {
+			if fromPrio {
+				prioCh = nil
+			} else {
+				outCh = nil
+			}
 			continue
 		}
-		req.Header.Set("Content-Type", "application/json")
-		if len(g.signingSecret) > 0 {
-			req.Header.Set(webhookSigHeader, signWebhookPayload(g.signingSecret, body, time.Now()))
-		}
-		res, err := client.Do(req)
-		if err != nil {
-			slog.Error("webhook_failed", "canary_id", a.Canary)
-			continue
-		}
-		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
-		res.Body.Close()
-		if res.StatusCode >= 300 {
-			slog.Error("webhook_failed", "status", res.StatusCode)
-		} else if res.StatusCode >= 200 {
-			g.metrics.incAlertSent()
-		}
+		g.deliverOne(client, url, a)
 	}
 }

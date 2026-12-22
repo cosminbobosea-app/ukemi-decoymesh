@@ -114,7 +114,7 @@ func TestInternalEndpointsAuthVerifyDecideReset(t *testing.T) {
 		t.Fatalf("verify-token must never echo raw token: %s", vw.Body.String())
 	}
 	select {
-	case a := <-g.out:
+	case a := <-g.priorityOut:
 		if a.Lure != "prod-db-canary" || !a.priority {
 			t.Fatalf("expected priority prod-db-canary alert, got %+v", a)
 		}

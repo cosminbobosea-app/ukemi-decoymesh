@@ -43,6 +43,7 @@ type metrics struct {
 	labBudgetExhausted atomic.Uint64
 	alertsSent         atomic.Uint64
 	alertsDropped      atomic.Uint64
+	alertsFailed       atomic.Uint64
 	tarpitDelayed      atomic.Uint64
 	tarpitBypassed     atomic.Uint64
 	decideVerdicts     map[string]*atomic.Uint64
@@ -146,6 +147,12 @@ func (m *metrics) incAlertDropped() {
 	}
 }
 
+func (m *metrics) incAlertFailed() {
+	if m != nil {
+		m.alertsFailed.Add(1)
+	}
+}
+
 func (m *metrics) incTarpitDelayed() {
 	if m != nil {
 		m.tarpitDelayed.Add(1)
@@ -208,6 +215,7 @@ func (m *metrics) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(&b, "# HELP decoymesh_labyrinth_budget_exhausted_total Total labyrinth requests rejected by traffic budget.\n# TYPE decoymesh_labyrinth_budget_exhausted_total counter\ndecoymesh_labyrinth_budget_exhausted_total %d\n", m.labBudgetExhausted.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_alerts_sent_total Total webhook alerts delivered with HTTP 2xx.\n# TYPE decoymesh_alerts_sent_total counter\ndecoymesh_alerts_sent_total %d\n", m.alertsSent.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_alerts_dropped_total Total webhook alerts dropped by rate cap or queue limit.\n# TYPE decoymesh_alerts_dropped_total counter\ndecoymesh_alerts_dropped_total %d\n", m.alertsDropped.Load())
+	fmt.Fprintf(&b, "# HELP decoymesh_alerts_failed_total Total webhook alerts that failed HTTP/network delivery.\n# TYPE decoymesh_alerts_failed_total counter\ndecoymesh_alerts_failed_total %d\n", m.alertsFailed.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_tarpit_delayed_total Total verified canary replays delayed by the bounded micro-tarpit.\n# TYPE decoymesh_tarpit_delayed_total counter\ndecoymesh_tarpit_delayed_total %d\n", m.tarpitDelayed.Load())
 	fmt.Fprintf(&b, "# HELP decoymesh_tarpit_bypassed_total Total verified canary replays that bypassed the tarpit when concurrency cap was saturated.\n# TYPE decoymesh_tarpit_bypassed_total counter\ndecoymesh_tarpit_bypassed_total %d\n", m.tarpitBypassed.Load())
 	writeLabelSeries(&b, "decoymesh_decide_verdicts_total", "Total /internal/decide verdicts returned.", "verdict", decideVerdictLabels, m.decideVerdicts)

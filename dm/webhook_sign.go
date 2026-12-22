@@ -1,17 +1,57 @@
 package main
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
+	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 )
+
+func (g *aggregator) deliverOne(client *http.Client, targetURL string, a alert) {
+	if targetURL == "" {
+		return
+	}
+	body, _ := json.Marshal(a)
+	status, err := sendWebhookWithRetry(client, targetURL, body, g.signingSecret)
+	if err != nil {
+		g.metrics.incAlertFailed()
+		slog.Error("webhook_failed", "canary_id", a.Canary)
+		return
+	}
+	if status >= 300 {
+		g.metrics.incAlertFailed()
+		slog.Error("webhook_failed", "status", status)
+	} else if status >= 200 {
+		g.metrics.incAlertSent()
+	}
+}
+
+func recvAlert(prioCh, outCh chan alert) (alert, bool, bool) {
+	if prioCh != nil {
+		select {
+		case a, ok := <-prioCh:
+			return a, ok, true
+		default:
+		}
+	}
+	select {
+	case a, ok := <-prioCh:
+		return a, ok, true
+	case a, ok := <-outCh:
+		return a, ok, false
+	}
+}
 
 const (
 	webhookSigHeader  = "X-DecoyMesh-Signature"
@@ -19,6 +59,50 @@ const (
 	minSigningSecret  = 32
 	defaultSigMaxSkew = 5 * time.Minute
 )
+
+// validateWebhookURL enforces http/https schemes with a non-empty host when WEBHOOK_URL is set.
+func validateWebhookURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("WEBHOOK_URL must be a valid http:// or https:// URL")
+	}
+	return nil
+}
+
+// sendWebhookWithRetry posts a signed alert payload with up to 2 short retries on 5xx/network errors.
+func sendWebhookWithRetry(client *http.Client, targetURL string, body, secret []byte) (int, error) {
+	backoffs := []time.Duration{0, 100 * time.Millisecond, 250 * time.Millisecond}
+	var lastStatus int
+	var lastErr error
+	for _, wait := range backoffs {
+		if wait > 0 {
+			time.Sleep(wait)
+		}
+		req, err := http.NewRequest(http.MethodPost, targetURL, bytes.NewReader(body))
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if len(secret) > 0 {
+			req.Header.Set(webhookSigHeader, signWebhookPayload(secret, body, time.Now()))
+		}
+		res, err := client.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
+		res.Body.Close()
+		lastStatus, lastErr = res.StatusCode, nil
+		if res.StatusCode < 500 {
+			return res.StatusCode, nil
+		}
+	}
+	return lastStatus, lastErr
+}
 
 // loadWebhookSigningSecret reads optional WEBHOOK_SIGNING_SECRET (>= 32 bytes when set).
 func loadWebhookSigningSecret() ([]byte, error) {

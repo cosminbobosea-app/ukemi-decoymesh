@@ -2,20 +2,70 @@
 """Relay DecoyMesh canary webhook payloads to an OTLP/HTTP JSON logs endpoint.
 
 Standard library only. Configuration comes from environment variables:
-  OTLP_ENDPOINT   required, e.g. http://localhost:4318/v1/logs
-  OTLP_AUTH_HEADER optional, e.g. "Authorization: Bearer <token>"
-  RELAY_PORT      optional listen port (default 8899)
+  OTLP_ENDPOINT          required, http:// or https:// e.g. http://localhost:4318/v1/logs
+  OTLP_AUTH_HEADER       optional, e.g. "Authorization: Bearer <token>"
+  WEBHOOK_SIGNING_SECRET optional (>= 32 chars) to verify X-DecoyMesh-Signature
+  RELAY_PORT             optional listen port (default 8899)
 """
+from datetime import datetime, timezone
+import hashlib
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import sys
+import time
+import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 MAX_BODY = 16 * 1024
 TIMEOUT = 5
+MAX_SKEW_SECONDS = 300
+MIN_SECRET_BYTES = 32
+SIGNATURE_HEADER = "X-DecoyMesh-Signature"
 SEVERITY = {"low": (9, "INFO"), "medium": (13, "WARN"), "high": (17, "ERROR"), "critical": (21, "FATAL")}
+
+
+def validate_endpoint(raw: str) -> str:
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("OTLP_ENDPOINT must use http:// or https:// with a valid host")
+    return raw
+
+
+def load_optional_secret() -> bytes:
+    raw = os.environ.get("WEBHOOK_SIGNING_SECRET", "")
+    if not raw:
+        return b""
+    if len(raw) < MIN_SECRET_BYTES:
+        raise ValueError(f"WEBHOOK_SIGNING_SECRET must be at least {MIN_SECRET_BYTES} characters")
+    return raw.encode("utf-8")
+
+
+def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: int | None = None) -> bool:
+    if not secret:
+        return True
+    if not sig_header:
+        return False
+    ts_str = ""
+    v1_hex = ""
+    for part in sig_header.split(","):
+        item = part.strip()
+        if item.startswith("t="):
+            ts_str = item[2:]
+        elif item.startswith("v1="):
+            v1_hex = item[3:]
+    if not ts_str or not v1_hex:
+        return False
+    try:
+        ts_val = int(ts_str)
+    except ValueError:
+        return False
+    current = int(time.time()) if now_unix is None else now_unix
+    if abs(current - ts_val) > MAX_SKEW_SECONDS:
+        return False
+    expected = hmac.new(secret, ts_str.encode("ascii") + b"." + raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, v1_hex.lower())
 
 
 def attr(key, value):
@@ -44,38 +94,54 @@ def to_otlp(payload):
     return {"resourceLogs": [{"resource": {"attributes": [attr("service.name", "decoymesh-webhook-relay")]}, "scopeLogs": [{"scope": {"name": "decoymesh.otlp-relay"}, "logRecords": [record]}]}]}
 
 
-class Handler(BaseHTTPRequestHandler):
-    def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        if length <= 0 or length > MAX_BODY:
-            self.send_response(413)
+def make_handler(endpoint: str, secret: bytes) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                self.send_response(400)
+                self.end_headers()
+                return
+            if length <= 0 or length > MAX_BODY:
+                self.send_response(413 if length > MAX_BODY else 400)
+                self.end_headers()
+                return
+            raw = self.rfile.read(length)
+            if not verify_signature(secret, raw, self.headers.get(SIGNATURE_HEADER, "")):
+                self.send_response(401)
+                self.end_headers()
+                return
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+                body = json.dumps(to_otlp(payload)).encode()
+                headers = {"Content-Type": "application/json"}
+                auth = os.environ.get("OTLP_AUTH_HEADER", "")
+                if ":" in auth:
+                    name, value = auth.split(":", 1)
+                    headers[name.strip()] = value.strip()
+                request = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+                with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                    response.read()
+            except Exception as exc:  # keep the webhook sender retrying
+                print("relay failed:", exc, file=sys.stderr)
+                self.send_response(502)
+                self.end_headers()
+                return
+            self.send_response(204)
             self.end_headers()
-            return
-        try:
-            payload = json.loads(self.rfile.read(length))
-            body = json.dumps(to_otlp(payload)).encode()
-            headers = {"Content-Type": "application/json"}
-            auth = os.environ.get("OTLP_AUTH_HEADER", "")
-            if ":" in auth:
-                name, value = auth.split(":", 1)
-                headers[name.strip()] = value.strip()
-            request = urllib.request.Request(os.environ["OTLP_ENDPOINT"], data=body, headers=headers, method="POST")
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-                response.read()
-        except Exception as exc:  # keep the webhook sender retrying
-            print("relay failed:", exc, file=sys.stderr)
-            self.send_response(502)
-            self.end_headers()
-            return
-        self.send_response(204)
-        self.end_headers()
 
-    def log_message(self, *args):
-        pass
+        def log_message(self, *args):
+            pass
+
+    return Handler
 
 
 if __name__ == "__main__":
-    if not os.environ.get("OTLP_ENDPOINT"):
-        sys.exit("OTLP_ENDPOINT is required, e.g. http://localhost:4318/v1/logs")
+    try:
+        ep = validate_endpoint(os.environ.get("OTLP_ENDPOINT", ""))
+        sec = load_optional_secret()
+    except ValueError as exc:
+        sys.exit(str(exc))
     port = int(os.environ.get("RELAY_PORT", "8899"))
-    HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+    ThreadingHTTPServer(("127.0.0.1", port), make_handler(ep, sec)).serve_forever()

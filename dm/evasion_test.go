@@ -170,7 +170,7 @@ func TestEvasionServeHTTPMintAndHeaders(t *testing.T) {
 		}
 	}
 	select {
-	case a := <-g.out:
+	case a := <-g.priorityOut:
 		if a.Lure != "prod-db-canary" || !a.priority {
 			t.Fatalf("expected priority prod-db-canary alert, got %+v", a)
 		}
@@ -181,7 +181,7 @@ func TestEvasionServeHTTPMintAndHeaders(t *testing.T) {
 
 func TestEvasionProxyConfigGeneration(t *testing.T) {
 	raw := []string{"/mesh-11223344"}
-	baseCfg := testEvasionLuresCfg("", "", nil)
+	baseCfg := DefaultLuresConfig()
 	baseOut, err := renderProxyConfig("nginx", raw, baseCfg, false)
 	if err != nil {
 		t.Fatal(err)
@@ -225,10 +225,12 @@ func TestAlertPriorityBudgetPreventsStarvation(t *testing.T) {
 	publicCount, priorityFound := 0, false
 	for {
 		select {
-		case a := <-g.out:
+		case a := <-g.priorityOut:
 			if a.priority && a.Lure == "prod-db-canary" {
 				priorityFound = true
-			} else if !a.priority {
+			}
+		case a := <-g.out:
+			if !a.priority {
 				publicCount++
 			}
 		default:

@@ -3,22 +3,31 @@
 
 Translates DecoyMesh canary_replay JSON alerts into:
   - Single-line JSON logs on stdout (and optional WAZUH_LOG_PATH for Wazuh/Fail2ban/CrowdSec)
-  - Slack Block Kit alerts when SLACK_WEBHOOK_URL is configured
-  - Discord Embed alerts when DISCORD_WEBHOOK_URL is configured
+  - Slack Block Kit alerts when SLACK_WEBHOOK_URL is configured (http/https only)
+  - Discord Embed alerts when DISCORD_WEBHOOK_URL is configured (http/https only)
+  - Optional HMAC-SHA256 verification when WEBHOOK_SIGNING_SECRET (>= 32 chars) is set
 """
 
 from datetime import datetime, timezone
+import hashlib
+import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import sys
 import threading
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 MAX_BODY_BYTES = 16 * 1024
 HTTP_TIMEOUT_SECONDS = 5
+MAX_SKEW_SECONDS = 300
+MIN_SECRET_BYTES = 32
+SIGNATURE_HEADER = "X-DecoyMesh-Signature"
 FILE_LOCK = threading.Lock()
+FORWARD_SLOTS = threading.BoundedSemaphore(16)
 
 
 def parse_listen_addr(raw: str) -> tuple[str, int]:
@@ -32,19 +41,71 @@ def parse_listen_addr(raw: str) -> tuple[str, int]:
     return host, port
 
 
-def post_json(url: str, payload: dict) -> None:
-    data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers={"Content-Type": "application/json", "User-Agent": "decoymesh-webhook-relay/1.0"},
-        method="POST",
-    )
+def validate_http_url(raw: str, env_name: str) -> str:
+    if not raw:
+        return ""
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(f"{env_name} must use http:// or https:// with a valid host")
+    return raw
+
+
+def load_optional_signing_secret() -> bytes:
+    raw = os.environ.get("WEBHOOK_SIGNING_SECRET", "")
+    if not raw:
+        return b""
+    if len(raw) < MIN_SECRET_BYTES:
+        raise ValueError(f"WEBHOOK_SIGNING_SECRET must be at least {MIN_SECRET_BYTES} characters")
+    return raw.encode("utf-8")
+
+
+def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: int | None = None) -> bool:
+    if not secret:
+        return True
+    if not sig_header:
+        return False
+    ts_str = ""
+    v1_hex = ""
+    for part in sig_header.split(","):
+        item = part.strip()
+        if item.startswith("t="):
+            ts_str = item[2:]
+        elif item.startswith("v1="):
+            v1_hex = item[3:]
+    if not ts_str or not v1_hex:
+        return False
     try:
+        ts_val = int(ts_str)
+    except ValueError:
+        return False
+    current = int(time.time()) if now_unix is None else now_unix
+    if abs(current - ts_val) > MAX_SKEW_SECONDS:
+        return False
+    expected_hex = hmac.new(secret, ts_str.encode("ascii") + b"." + raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected_hex, v1_hex.lower())
+
+
+def post_json(url: str, payload: dict) -> None:
+    try:
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={"Content-Type": "application/json", "User-Agent": "decoymesh-webhook-relay/1.0"},
+            method="POST",
+        )
         with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
             resp.read()
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         print(f"relay forward error: {exc}", file=sys.stderr, flush=True)
+    finally:
+        FORWARD_SLOTS.release()
+
+
+def spawn_forward(url: str, payload: dict) -> None:
+    if not url or not FORWARD_SLOTS.acquire(blocking=False):
+        return
+    threading.Thread(target=post_json, args=(url, payload), daemon=True).start()
 
 
 def build_slack_payload(record: dict) -> dict:
@@ -91,64 +152,73 @@ def emit_record(record: dict, wazuh_log_path: str) -> None:
                 fh.write(line + "\n")
 
 
-class RelayHandler(BaseHTTPRequestHandler):
-    def log_message(self, fmt: str, *args) -> None:
-        return
-
-    def do_POST(self) -> None:
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            self.send_error(400, "invalid Content-Length")
-            return
-        if length <= 0 or length > MAX_BODY_BYTES:
-            self.send_error(413 if length > MAX_BODY_BYTES else 400, "invalid body size")
-            return
-        raw = self.rfile.read(length)
-        try:
-            data = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            self.send_error(400, "invalid JSON")
-            return
-        if not isinstance(data, dict) or not data.get("event") or not data.get("ip"):
-            self.send_error(400, "missing required alert fields")
+def make_handler(secret: bytes, slack_url: str, discord_url: str) -> type[BaseHTTPRequestHandler]:
+    class RelayHandler(BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args) -> None:
             return
 
-        try:
-            count = int(data.get("count", 1))
-        except (TypeError, ValueError):
-            self.send_error(400, "invalid count field")
-            return
+        def do_POST(self) -> None:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                self.send_error(400, "invalid Content-Length")
+                return
+            if length <= 0 or length > MAX_BODY_BYTES:
+                self.send_error(413 if length > MAX_BODY_BYTES else 400, "invalid body size")
+                return
+            raw = self.rfile.read(length)
+            if not verify_signature(secret, raw, self.headers.get(SIGNATURE_HEADER, "")):
+                self.send_error(401, "invalid or expired webhook signature")
+                return
+            try:
+                data = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                self.send_error(400, "invalid JSON")
+                return
+            if not isinstance(data, dict) or not data.get("event") or not data.get("ip"):
+                self.send_error(400, "missing required alert fields")
+                return
+            try:
+                count = int(data.get("count", 1))
+            except (TypeError, ValueError):
+                self.send_error(400, "invalid count field")
+                return
 
-        record = {
-            "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "source": "decoymesh",
-            "event": str(data.get("event", "")),
-            "lure": str(data.get("lure", "")),
-            "canary_id": str(data.get("canary_id", "")),
-            "ip": str(data.get("ip", "")),
-            "count": count,
-        }
-        emit_record(record, os.environ.get("WAZUH_LOG_PATH", ""))
+            record = {
+                "ts": str(data.get("ts") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")),
+                "source": "decoymesh",
+                "event": str(data.get("event", "")),
+                "lure": str(data.get("lure", "")),
+                "canary_id": str(data.get("canary_id", "")),
+                "ip": str(data.get("ip", "")),
+                "count": count,
+                "severity": str(data.get("severity", "")),
+                "method": str(data.get("method", "")),
+                "path": str(data.get("path", "")),
+                "ua": str(data.get("ua", "")),
+            }
+            emit_record(record, os.environ.get("WAZUH_LOG_PATH", ""))
+            spawn_forward(slack_url, build_slack_payload(record))
+            spawn_forward(discord_url, build_discord_payload(record))
 
-        slack_url = os.environ.get("SLACK_WEBHOOK_URL", "")
-        if slack_url:
-            threading.Thread(target=post_json, args=(slack_url, build_slack_payload(record)), daemon=True).start()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status":"accepted"}\n')
 
-        discord_url = os.environ.get("DISCORD_WEBHOOK_URL", "")
-        if discord_url:
-            threading.Thread(target=post_json, args=(discord_url, build_discord_payload(record)), daemon=True).start()
-
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.end_headers()
-        self.wfile.write(b'{"status":"accepted"}\n')
+    return RelayHandler
 
 
 def main() -> None:
-    listen_raw = os.environ.get("RELAY_LISTEN_ADDR", "127.0.0.1:8090")
-    host, port = parse_listen_addr(listen_raw)
-    server = ThreadingHTTPServer((host, port), RelayHandler)
+    try:
+        secret = load_optional_signing_secret()
+        slack_url = validate_http_url(os.environ.get("SLACK_WEBHOOK_URL", ""), "SLACK_WEBHOOK_URL")
+        discord_url = validate_http_url(os.environ.get("DISCORD_WEBHOOK_URL", ""), "DISCORD_WEBHOOK_URL")
+        host, port = parse_listen_addr(os.environ.get("RELAY_LISTEN_ADDR", "127.0.0.1:8090"))
+    except ValueError as exc:
+        print(f"relay startup error: {exc}", file=sys.stderr, flush=True)
+        sys.exit(1)
+    server = ThreadingHTTPServer((host, port), make_handler(secret, slack_url, discord_url))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

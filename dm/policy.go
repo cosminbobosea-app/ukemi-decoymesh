@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
+	"path"
 	"strings"
 	"time"
 )
@@ -175,12 +175,38 @@ func (c *PolicyConfig) breachTTL() time.Duration {
 	return time.Duration(c.BreachTTLMinutes) * time.Minute
 }
 
-func (c *PolicyConfig) matchRoute(path string) *RoutePolicy {
+func normalizePolicyPath(p string) string {
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		p = p[:i]
+	}
+	if p == "" {
+		return "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	p = path.Clean(p)
+	if len(p) > 1 {
+		p = strings.TrimRight(p, "/")
+	}
+	return p
+}
+
+func (c *PolicyConfig) matchRoute(reqPath string) *RoutePolicy {
 	if c == nil {
 		return nil
 	}
+	norm := normalizePolicyPath(reqPath)
 	for i := range c.Routes {
-		if c.Routes[i].Path == path {
+		rp := c.Routes[i].Path
+		if strings.HasSuffix(rp, "/*") {
+			pref := strings.TrimSuffix(rp, "/*")
+			if norm == pref || strings.HasPrefix(norm, pref+"/") {
+				return &c.Routes[i]
+			}
+			continue
+		}
+		if normalizePolicyPath(rp) == norm {
 			return &c.Routes[i]
 		}
 	}
@@ -212,37 +238,4 @@ func hasPolicyDrift(rule *RoutePolicy, req decideRequest) bool {
 		}
 	}
 	return false
-}
-
-// parseIgnoreCIDRs parses comma-separated CIDRs or single IPs (converted to /32 or /128).
-func parseIgnoreCIDRs(raw string) ([]*net.IPNet, error) {
-	if strings.TrimSpace(raw) == "" {
-		return nil, nil
-	}
-	parts := strings.Split(raw, ",")
-	out := make([]*net.IPNet, 0, len(parts))
-	for _, part := range parts {
-		item := strings.TrimSpace(part)
-		if item == "" {
-			return nil, fmt.Errorf("invalid BLOCKLIST_IGNORE_CIDRS entry %q", part)
-		}
-		if strings.Contains(item, "/") {
-			_, ipNet, err := net.ParseCIDR(item)
-			if err != nil {
-				return nil, fmt.Errorf("invalid CIDR %q: %w", item, err)
-			}
-			out = append(out, ipNet)
-			continue
-		}
-		ip := net.ParseIP(item)
-		if ip == nil {
-			return nil, fmt.Errorf("invalid IP %q in BLOCKLIST_IGNORE_CIDRS", item)
-		}
-		bits := 128
-		if v4 := ip.To4(); v4 != nil {
-			ip, bits = v4, 32
-		}
-		out = append(out, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
-	}
-	return out, nil
 }
