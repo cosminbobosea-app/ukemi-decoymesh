@@ -129,6 +129,9 @@ func (h *hitAggregator) record(lure, path, ipHash string, now time.Time) {
 	var events []hitLogEvent
 	h.mu.Lock()
 	h.rollWindow(now, &events)
+	if len(path) > 128 {
+		path = path[:128]
+	}
 	key := lure + "|" + path + "|" + ipHash
 	if el, ok := h.byKey[key]; ok {
 		if now.Sub(el.Value.(*hitEntry).start) < hitWindow {

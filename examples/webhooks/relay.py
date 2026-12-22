@@ -59,7 +59,17 @@ def load_optional_signing_secret() -> bytes:
     return raw.encode("utf-8")
 
 
-def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: int | None = None) -> bool:
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+_REPLAY_CACHE: dict[str, int] = {}
+_MAX_REPLAY_CACHE = 1024
+
+
+def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: int | None = None, check_replay: bool = False) -> bool:
     if not secret:
         return True
     if not sig_header:
@@ -69,8 +79,12 @@ def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: 
     for part in sig_header.split(","):
         item = part.strip()
         if item.startswith("t="):
+            if ts_str:
+                return False
             ts_str = item[2:]
         elif item.startswith("v1="):
+            if v1_hex:
+                return False
             v1_hex = item[3:]
     if not ts_str or not v1_hex:
         return False
@@ -82,7 +96,19 @@ def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: 
     if abs(current - ts_val) > MAX_SKEW_SECONDS:
         return False
     expected_hex = hmac.new(secret, ts_str.encode("ascii") + b"." + raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected_hex, v1_hex.lower())
+    if not hmac.compare_digest(expected_hex, v1_hex.lower()):
+        return False
+    if check_replay:
+        with FILE_LOCK:
+            for k in [k for k, exp in _REPLAY_CACHE.items() if exp < current]:
+                _REPLAY_CACHE.pop(k, None)
+            sig_key = f"{ts_str}:{v1_hex.lower()}"
+            if sig_key in _REPLAY_CACHE:
+                return False
+            if len(_REPLAY_CACHE) >= _MAX_REPLAY_CACHE:
+                _REPLAY_CACHE.pop(next(iter(_REPLAY_CACHE)), None)
+            _REPLAY_CACHE[sig_key] = current + MAX_SKEW_SECONDS
+    return True
 
 
 def post_json(url: str, payload: dict) -> None:
@@ -94,7 +120,7 @@ def post_json(url: str, payload: dict) -> None:
             headers={"Content-Type": "application/json", "User-Agent": "decoymesh-webhook-relay/1.0"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
+        with _OPENER.open(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
             resp.read()
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         print(f"relay forward error: {exc}", file=sys.stderr, flush=True)
@@ -103,7 +129,10 @@ def post_json(url: str, payload: dict) -> None:
 
 
 def spawn_forward(url: str, payload: dict) -> None:
-    if not url or not FORWARD_SLOTS.acquire(blocking=False):
+    if not url:
+        return
+    if not FORWARD_SLOTS.acquire(blocking=False):
+        print("relay forward dropped: concurrency slots exhausted", file=sys.stderr, flush=True)
         return
     threading.Thread(target=post_json, args=(url, payload), daemon=True).start()
 
@@ -152,8 +181,10 @@ def emit_record(record: dict, wazuh_log_path: str) -> None:
                 fh.write(line + "\n")
 
 
-def make_handler(secret: bytes, slack_url: str, discord_url: str) -> type[BaseHTTPRequestHandler]:
+def make_handler(secret: bytes, slack_url: str, discord_url: str, wazuh_log_path: str = "") -> type[BaseHTTPRequestHandler]:
     class RelayHandler(BaseHTTPRequestHandler):
+        timeout = 5
+
         def log_message(self, fmt: str, *args) -> None:
             return
 
@@ -167,7 +198,10 @@ def make_handler(secret: bytes, slack_url: str, discord_url: str) -> type[BaseHT
                 self.send_error(413 if length > MAX_BODY_BYTES else 400, "invalid body size")
                 return
             raw = self.rfile.read(length)
-            if not verify_signature(secret, raw, self.headers.get(SIGNATURE_HEADER, "")):
+            if len(raw) != length:
+                self.send_error(400, "truncated request body")
+                return
+            if not verify_signature(secret, raw, self.headers.get(SIGNATURE_HEADER, ""), check_replay=True):
                 self.send_error(401, "invalid or expired webhook signature")
                 return
             try:
@@ -197,7 +231,7 @@ def make_handler(secret: bytes, slack_url: str, discord_url: str) -> type[BaseHT
                 "path": str(data.get("path", "")),
                 "ua": str(data.get("ua", "")),
             }
-            emit_record(record, os.environ.get("WAZUH_LOG_PATH", ""))
+            emit_record(record, wazuh_log_path)
             spawn_forward(slack_url, build_slack_payload(record))
             spawn_forward(discord_url, build_discord_payload(record))
 
@@ -214,11 +248,12 @@ def main() -> None:
         secret = load_optional_signing_secret()
         slack_url = validate_http_url(os.environ.get("SLACK_WEBHOOK_URL", ""), "SLACK_WEBHOOK_URL")
         discord_url = validate_http_url(os.environ.get("DISCORD_WEBHOOK_URL", ""), "DISCORD_WEBHOOK_URL")
+        wazuh_log_path = os.environ.get("WAZUH_LOG_PATH", "")
         host, port = parse_listen_addr(os.environ.get("RELAY_LISTEN_ADDR", "127.0.0.1:8090"))
     except ValueError as exc:
         print(f"relay startup error: {exc}", file=sys.stderr, flush=True)
         sys.exit(1)
-    server = ThreadingHTTPServer((host, port), make_handler(secret, slack_url, discord_url))
+    server = ThreadingHTTPServer((host, port), make_handler(secret, slack_url, discord_url, wazuh_log_path))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

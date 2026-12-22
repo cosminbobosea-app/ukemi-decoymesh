@@ -231,12 +231,16 @@ func (s server) handleVerifyToken(w http.ResponseWriter, req verifyTokenRequest,
 		return
 	}
 	originName, isSeeded := s.lureName(origin), cl.isSeededCode(origin)
+	cleanIP := ""
+	if parsed := net.ParseIP(strings.TrimSpace(req.IP)); parsed != nil {
+		cleanIP = parsed.String()
+	}
 	s.metrics.incVerifyTokenHit("valid")
 	s.metrics.incCanaryReplay(originName)
-	s.decide.recordReplay(req.IP, originName, isSeeded, now)
-	slog.Warn("canary_replay", "lure", originName, "canary_id", id, "ip_hash", s.keys.ipHash(req.IP, now))
+	s.decide.recordReplay(cleanIP, originName, isSeeded, now)
+	slog.Warn("canary_replay", "lure", originName, "canary_id", id, "ip_hash", s.keys.ipHash(cleanIP, now))
 	if s.alerts != nil {
-		s.alerts.add(alert{Event: "canary_replay", Lure: originName, Canary: id, IP: req.IP, priority: isSeeded}, now)
+		s.alerts.add(alert{Event: "canary_replay", Lure: originName, Canary: id, IP: cleanIP, Path: sanitizeForensicField(req.Path, maxForensicLen), priority: isSeeded}, now)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"canary": true, "source": originName, "seeded": isSeeded})
 }

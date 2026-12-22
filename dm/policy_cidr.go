@@ -100,6 +100,7 @@ func (d *decisionEngine) activeBreachCount() int {
 func (d *decisionEngine) taintedIPCount() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	pruneExpiredTaintedLocked(d, time.Now())
 	return d.taintedLRU.Len()
 }
 
@@ -135,6 +136,9 @@ func hasLowEntropy(s string) bool {
 	if len(s) == 0 {
 		return false
 	}
+	if len(s)%2 == 0 && s[:len(s)/2] == s[len(s)/2:] {
+		return true
+	}
 	var seen [256]bool
 	uniq := 0
 	for i := 0; i < len(s); i++ {
@@ -143,7 +147,7 @@ func hasLowEntropy(s string) bool {
 			uniq++
 		}
 	}
-	return uniq < 8
+	return uniq < 12
 }
 
 func warnWeakSecret(name, val string) {

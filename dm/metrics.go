@@ -131,6 +131,12 @@ func (m *metrics) incLabyrinthPage(n int) {
 	}
 }
 
+func (m *metrics) incLabyrinthBytes(n int) {
+	if m != nil && n > 0 {
+		m.labBytes.Add(uint64(n))
+	}
+}
+
 func (m *metrics) incLabyrinthBudgetExhausted() {
 	if m != nil {
 		m.labBudgetExhausted.Add(1)

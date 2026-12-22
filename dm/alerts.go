@@ -127,7 +127,7 @@ func (g *aggregator) emitLocked(a alert, now time.Time, out *[]dropLogEvent) {
 			clear(g.canaryHits)
 		}
 	}
-	if a.priority && a.Canary != "" && g.canaryHits[a.Canary] >= maxPerCanaryPriority {
+	if a.priority && a.Event != "canary_replay_summary" && a.Canary != "" && g.canaryHits[a.Canary] >= maxPerCanaryPriority {
 		g.recordDrop(a, now, out)
 		return
 	}
@@ -135,7 +135,7 @@ func (g *aggregator) emitLocked(a alert, now time.Time, out *[]dropLogEvent) {
 		select {
 		case ch <- a:
 			*budget--
-			if a.priority && a.Canary != "" {
+			if a.priority && a.Event != "canary_replay_summary" && a.Canary != "" {
 				if g.canaryHits == nil {
 					g.canaryHits = map[string]int{}
 				}

@@ -205,19 +205,26 @@ cat > "$WORK/policies.json" <<'J'
 {"tainted_ttl_minutes":15,"breach_ttl_minutes":30,"routes":[{"path":"/api/v1/export","methods":["POST"],"bound_sources":["prod-db-canary"],"breach_action":"step_up","enforce":false}]}
 J
 cat > "$WORK/sig_hook.py" <<'P'
-import http.server as h, sys
+import hashlib, hmac, http.server as h, os, sys
+SEC = os.environ["SIGN_SEC"].encode("utf-8")
 class H(h.BaseHTTPRequestHandler):
     def do_POST(s):
-        _ = s.rfile.read(int(s.headers.get("Content-Length", "0")))
-        print("SIG=" + s.headers.get("X-DecoyMesh-Signature", ""), flush=True)
+        body = s.rfile.read(int(s.headers.get("Content-Length", "0")))
+        sig = s.headers.get("X-DecoyMesh-Signature", "")
+        ev_id = s.headers.get("X-DecoyMesh-Event-ID", "")
+        parts = dict(p.strip().split("=", 1) for p in sig.split(",") if "=" in p)
+        want = hmac.new(SEC, parts.get("t", "").encode() + b"." + body, hashlib.sha256).hexdigest()
+        ok = bool(ev_id) and hmac.compare_digest(want, parts.get("v1", ""))
+        print("SIG_OK=" + ("1" if ok else "0"), flush=True)
         s.send_response(200); s.end_headers()
     def log_message(s, *a): pass
 h.ThreadingHTTPServer(("127.0.0.1", 18086), H).serve_forever()
 P
-python3 "$WORK/sig_hook.py" > "$WORK/sig.log" 2>&1 &
+SIGN_SEC="$SIGN_SEC" python3 "$WORK/sig_hook.py" > "$WORK/sig.log" 2>&1 &
 A=$!
 MINT_JSON="$(LURES_CONFIG="$WORK/lures.json" "$DM_BIN" -mint prod-db-canary -host 127.0.0.1:18084)"
 SEED_TOK="$(printf '%s' "$MINT_JSON" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+SEED_PREF="$(printf '%s' "$MINT_JSON" | python3 -c 'import json,sys,urllib.parse; print(urllib.parse.urlparse(json.load(sys.stdin)["internal_url"]).path.rsplit("/v1/",1)[0])')"
 LISTEN_ADDR="127.0.0.1:18084" METRICS_ADDR="127.0.0.1:18085" WEBHOOK_URL="http://127.0.0.1:18086/" \
   CONTROL_KEY="$CTRL_KEY" WEBHOOK_SIGNING_SECRET="$SIGN_SEC" \
   LURES_CONFIG="$WORK/lures.json" POLICIES_CONFIG="$WORK/policies.json" \
@@ -233,6 +240,30 @@ echo "$VT" | grep -q '"seeded":true' || { echo "FAIL: verify-token unexpected: $
 # Different clean IP requesting /api/v1/export/ (trailing slash!) must receive STEP_UP.
 DC="$(curl -sf -X POST -H "X-Control-Key: $CTRL_KEY" -d '{"ip":"198.51.100.99","method":"POST","path":"/api/v1/export/"}' http://127.0.0.1:18084/internal/decide)"
 echo "$DC" | grep -q '"verdict":"STEP_UP"' || { echo "FAIL: decide unexpected: $DC" >&2; exit 1; }
+# Live causalStore CRUD check: 201 -> dup 409 (rev unchanged) -> GET -> DELETE 200 -> DELETE 404.
+python3 - "http://127.0.0.1:18084" "$SEED_PREF" "$SEED_TOK" <<'PY'
+import sys, urllib.error, urllib.request
+base, pref, tok = sys.argv[1], sys.argv[2], sys.argv[3]
+def req(method, path, body=None):
+    data = body.encode() if body is not None else None
+    r = urllib.request.Request(base + pref + path, data=data, method=method, headers={"Authorization": "Bearer " + tok})
+    try:
+        with urllib.request.urlopen(r, timeout=5) as resp:
+            return resp.status, resp.headers, resp.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read().decode()
+st, h1, _ = req("POST", "/v1/records", '{"id":"e2e-1","tier":"gold"}')
+assert st == 201 and h1.get("X-State-Revision") == "1", (st, h1.get("X-State-Revision"))
+st, h2, _ = req("POST", "/v1/records/e2e-1", '{"tier":"silver"}')
+assert st == 409 and h2.get("X-State-Revision") == "1" and h2.get("ETag") == h1.get("ETag"), (st, h2.get("X-State-Revision"))
+st, _, gb = req("GET", "/v1/catalog/items")
+assert st == 200 and "e2e-1" in gb and "session_state" in gb, (st, len(gb))
+st, _, _ = req("DELETE", "/v1/records/e2e-1")
+assert st == 200, st
+st, _, _ = req("DELETE", "/v1/records/e2e-1")
+assert st == 404, st
+print("causal CRUD e2e: OK")
+PY
 # Prometheus gauges reflect live breach state.
 METRICS="$(curl -sf http://127.0.0.1:18085/metrics)"
 echo "$METRICS" | grep -q '^decoymesh_active_breaches 1$' || { echo "FAIL: missing active_breaches gauge" >&2; exit 1; }
@@ -241,8 +272,8 @@ curl -sf -X POST -H "X-Control-Key: $CTRL_KEY" -d '{"all":true}' http://127.0.0.
 DC2="$(curl -sf -X POST -H "X-Control-Key: $CTRL_KEY" -d '{"ip":"198.51.100.99","method":"POST","path":"/api/v1/export"}' http://127.0.0.1:18084/internal/decide)"
 echo "$DC2" | grep -q '"verdict":"ALLOW"' || { echo "FAIL: decide after reset unexpected: $DC2" >&2; exit 1; }
 sleep 0.4
-grep -q '^SIG=t=.*,v1=' "$WORK/sig.log" || { echo "FAIL: missing HMAC webhook signature" >&2; exit 1; }
-echo "v1.9 control-plane e2e: OK"
+grep -q '^SIG_OK=1$' "$WORK/sig.log" || { echo "FAIL: HMAC webhook signature or Event-ID verification failed" >&2; cat "$WORK/sig.log" >&2; exit 1; }
+echo "v1.9.1 control-plane & HMAC e2e: OK"
 kill "$D" "$A" 2>/dev/null || true
 wait "$D" "$A" 2>/dev/null || true
 D=""

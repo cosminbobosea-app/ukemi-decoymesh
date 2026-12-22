@@ -42,7 +42,17 @@ def load_optional_secret() -> bytes:
     return raw.encode("utf-8")
 
 
-def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: int | None = None) -> bool:
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+_REPLAY_CACHE: dict[str, int] = {}
+_MAX_REPLAY_CACHE = 1024
+
+
+def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: int | None = None, check_replay: bool = False) -> bool:
     if not secret:
         return True
     if not sig_header:
@@ -52,8 +62,12 @@ def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: 
     for part in sig_header.split(","):
         item = part.strip()
         if item.startswith("t="):
+            if ts_str:
+                return False
             ts_str = item[2:]
         elif item.startswith("v1="):
+            if v1_hex:
+                return False
             v1_hex = item[3:]
     if not ts_str or not v1_hex:
         return False
@@ -65,7 +79,18 @@ def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: 
     if abs(current - ts_val) > MAX_SKEW_SECONDS:
         return False
     expected = hmac.new(secret, ts_str.encode("ascii") + b"." + raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, v1_hex.lower())
+    if not hmac.compare_digest(expected, v1_hex.lower()):
+        return False
+    if check_replay:
+        for k in [k for k, exp in _REPLAY_CACHE.items() if exp < current]:
+            _REPLAY_CACHE.pop(k, None)
+        sig_key = f"{ts_str}:{v1_hex.lower()}"
+        if sig_key in _REPLAY_CACHE:
+            return False
+        if len(_REPLAY_CACHE) >= _MAX_REPLAY_CACHE:
+            _REPLAY_CACHE.pop(next(iter(_REPLAY_CACHE)), None)
+        _REPLAY_CACHE[sig_key] = current + MAX_SKEW_SECONDS
+    return True
 
 
 def attr(key, value):
@@ -96,6 +121,8 @@ def to_otlp(payload):
 
 def make_handler(endpoint: str, secret: bytes) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
+        timeout = 5
+
         def do_POST(self):
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -108,7 +135,11 @@ def make_handler(endpoint: str, secret: bytes) -> type[BaseHTTPRequestHandler]:
                 self.end_headers()
                 return
             raw = self.rfile.read(length)
-            if not verify_signature(secret, raw, self.headers.get(SIGNATURE_HEADER, "")):
+            if len(raw) != length:
+                self.send_response(400)
+                self.end_headers()
+                return
+            if not verify_signature(secret, raw, self.headers.get(SIGNATURE_HEADER, ""), check_replay=True):
                 self.send_response(401)
                 self.end_headers()
                 return
@@ -117,11 +148,13 @@ def make_handler(endpoint: str, secret: bytes) -> type[BaseHTTPRequestHandler]:
                 body = json.dumps(to_otlp(payload)).encode()
                 headers = {"Content-Type": "application/json"}
                 auth = os.environ.get("OTLP_AUTH_HEADER", "")
-                if ":" in auth:
+                if auth:
+                    if "\r" in auth or "\n" in auth or ":" not in auth:
+                        raise ValueError("invalid OTLP_AUTH_HEADER format")
                     name, value = auth.split(":", 1)
                     headers[name.strip()] = value.strip()
                 request = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
-                with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                with _OPENER.open(request, timeout=TIMEOUT) as response:
                     response.read()
             except Exception as exc:  # keep the webhook sender retrying
                 print("relay failed:", exc, file=sys.stderr)
@@ -141,7 +174,9 @@ if __name__ == "__main__":
     try:
         ep = validate_endpoint(os.environ.get("OTLP_ENDPOINT", ""))
         sec = load_optional_secret()
+        port = int(os.environ.get("RELAY_PORT", "8899"))
+        if port < 1 or port > 65535:
+            raise ValueError(f"invalid RELAY_PORT: {port}")
     except ValueError as exc:
         sys.exit(str(exc))
-    port = int(os.environ.get("RELAY_PORT", "8899"))
     ThreadingHTTPServer(("127.0.0.1", port), make_handler(ep, sec)).serve_forever()

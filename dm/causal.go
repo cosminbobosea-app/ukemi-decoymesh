@@ -105,10 +105,10 @@ func (cs *causalStore) mutate(cid, id string, fields map[string]string, now time
 		s.records = append(s.records[:idx], s.records[idx+1:]...)
 		return causalRecord{}, s.rev, true
 	}
-	s.rev++
 	if idx >= 0 && mode == http.MethodPost {
 		return causalRecord{}, s.rev, false
 	}
+	s.rev++
 	rec := causalRecord{ID: id, Rev: s.rev, Fields: fields}
 	if idx >= 0 {
 		s.records[idx] = rec
@@ -125,7 +125,6 @@ func setCausalHeaders(w http.ResponseWriter, cid string, rev int) {
 	w.Header().Set("ETag", fmt.Sprintf(`"v%d-%s"`, rev, hex.EncodeToString(sum[:4])))
 	w.Header().Set("X-State-Revision", strconv.Itoa(rev))
 }
-
 func parseCausalPayload(w http.ResponseWriter, r *http.Request) (string, map[string]string, int, string) {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxCausalBodyBytes))
 	var raw map[string]any
@@ -153,7 +152,6 @@ func parseCausalPayload(w http.ResponseWriter, r *http.Request) (string, map[str
 	}
 	return bodyID, fields, 0, ""
 }
-
 func injectSessionState(base []byte, rev int, recs []causalRecord) []byte {
 	t := bytes.TrimSpace(base)
 	if len(t) < 2 || t[len(t)-1] != '}' {
@@ -196,7 +194,7 @@ func (l *labyrinth) serveCausalReplay(w http.ResponseWriter, r *http.Request, pr
 	}
 	bodyID, fields, errCode, errMsg := parseCausalPayload(w, r)
 	if errCode != 0 {
-		rev := l.causal.bumpRev(cid, now)
+		rev, _ := l.causal.snapshot(cid, now)
 		setCausalHeaders(w, cid, rev)
 		writeJSON(w, errCode, map[string]any{"error": errMsg, "rev": rev})
 		return
@@ -243,6 +241,8 @@ func (l *labyrinth) handleCausalRead(w http.ResponseWriter, r *http.Request, pre
 		if extra := len(merged) - len(base); extra > 0 && !l.budget.consume(extra, now) {
 			l.metrics.incLabyrinthBudgetExhausted()
 			merged = base
+		} else if extra > 0 {
+			l.metrics.incLabyrinthBytes(extra)
 		}
 		base = merged
 	}

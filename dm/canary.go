@@ -65,7 +65,7 @@ func (k keyring) check(tok string, now time.Time) (verdict, byte, string) {
 	if len(tok) != 32 {
 		return invalid, 0, ""
 	}
-	b, err := b32.DecodeString(tok)
+	b, err := b32.DecodeString(strings.ToUpper(tok))
 	if err != nil || len(b) != 20 {
 		return invalid, 0, ""
 	}

@@ -28,7 +28,7 @@ func TestTier2LowEntropySecretCheck(t *testing.T) {
 	if !hasLowEntropy(strings.Repeat("a", 32)) {
 		t.Fatal("expected repeated single-char secret flagged low entropy")
 	}
-	if hasLowEntropy("0123456789abcdef0123456789abcdef") {
+	if hasLowEntropy("0123456789abcdeffedcba9876543210") {
 		t.Fatal("expected diverse 16-char-alphabet secret accepted")
 	}
 }

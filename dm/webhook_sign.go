@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -75,6 +76,9 @@ func validateWebhookURL(raw string) error {
 // sendWebhookWithRetry posts a signed alert payload with up to 2 short retries on 5xx/network errors.
 func sendWebhookWithRetry(client *http.Client, targetURL string, body, secret []byte) (int, error) {
 	backoffs := []time.Duration{0, 100 * time.Millisecond, 250 * time.Millisecond}
+	var evBuf [8]byte
+	_, _ = rand.Read(evBuf[:])
+	eventID := hex.EncodeToString(evBuf[:])
 	var lastStatus int
 	var lastErr error
 	for _, wait := range backoffs {
@@ -86,6 +90,7 @@ func sendWebhookWithRetry(client *http.Client, targetURL string, body, secret []
 			return 0, err
 		}
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-DecoyMesh-Event-ID", eventID)
 		if len(secret) > 0 {
 			req.Header.Set(webhookSigHeader, signWebhookPayload(secret, body, time.Now()))
 		}
@@ -146,8 +151,14 @@ func verifyWebhookSignature(secret, body []byte, sigHeader string, now time.Time
 	for _, part := range strings.Split(sigHeader, ",") {
 		p := strings.TrimSpace(part)
 		if strings.HasPrefix(p, "t=") {
+			if tsStr != "" {
+				return false
+			}
 			tsStr = strings.TrimPrefix(p, "t=")
 		} else if strings.HasPrefix(p, "v1=") {
+			if v1Hex != "" {
+				return false
+			}
 			v1Hex = strings.TrimPrefix(p, "v1=")
 		}
 	}

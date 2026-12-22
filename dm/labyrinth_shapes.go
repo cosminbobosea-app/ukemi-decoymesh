@@ -43,12 +43,12 @@ type breadcrumbState struct {
 	VerificationDigest   string `json:"verification_digest"`
 }
 
-func buildBreadcrumb(seed [32]byte, depth uint8, links []string) *breadcrumbState {
+func buildBreadcrumb(seed [32]byte, depth, depthCap uint8, links []string) *breadcrumbState {
 	prereq := ""
 	if len(links) > 0 {
 		prereq = links[0]
 	}
-	rem := int(maxLabyrinthDepth) - int(depth)
+	rem := int(clampDepthCap(depthCap)) - int(depth)
 	if rem < 1 {
 		rem = 1
 	}
@@ -191,11 +191,11 @@ func encodeShape(style, path, node string, depth uint8, links []string, items []
 	}
 }
 
-func marshalLabyrinthShape(schemaKey []byte, v labyrinthVocab, path, node string, depth uint8, seed [32]byte, links []string, items []synthItem) ([]byte, bool) {
+func marshalLabyrinthShape(schemaKey []byte, v labyrinthVocab, path, node string, depth, depthCap uint8, seed [32]byte, links []string, items []synthItem) ([]byte, bool) {
 	style := resolveShapeStyle(schemaKey, v.schemaStyle, seed)
 	var bc *breadcrumbState
 	if style != "classic" || v.breadcrumbs {
-		bc = buildBreadcrumb(seed, depth, links)
+		bc = buildBreadcrumb(seed, depth, depthCap, links)
 	}
 	out, err := encodeShape(style, path, node, depth, links, items, bc)
 	if err != nil {

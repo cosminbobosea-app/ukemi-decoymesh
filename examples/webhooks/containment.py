@@ -36,7 +36,11 @@ def load_signing_secret() -> bytes:
     return raw.encode("utf-8")
 
 
-def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: int | None = None) -> bool:
+_REPLAY_CACHE: dict[str, int] = {}
+_MAX_REPLAY_CACHE = 1024
+
+
+def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: int | None = None, check_replay: bool = False) -> bool:
     if not secret or not sig_header:
         return False
     ts_str = ""
@@ -44,8 +48,12 @@ def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: 
     for part in sig_header.split(","):
         item = part.strip()
         if item.startswith("t="):
+            if ts_str:
+                return False
             ts_str = item[2:]
         elif item.startswith("v1="):
+            if v1_hex:
+                return False
             v1_hex = item[3:]
     if not ts_str or not v1_hex:
         return False
@@ -58,7 +66,18 @@ def verify_signature(secret: bytes, raw_body: bytes, sig_header: str, now_unix: 
         return False
     signed_payload = ts_str.encode("ascii") + b"." + raw_body
     expected_hex = hmac.new(secret, signed_payload, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected_hex, v1_hex.lower())
+    if not hmac.compare_digest(expected_hex, v1_hex.lower()):
+        return False
+    if check_replay:
+        for k in [k for k, exp in _REPLAY_CACHE.items() if exp < current]:
+            _REPLAY_CACHE.pop(k, None)
+        sig_key = f"{ts_str}:{v1_hex.lower()}"
+        if sig_key in _REPLAY_CACHE:
+            return False
+        if len(_REPLAY_CACHE) >= _MAX_REPLAY_CACHE:
+            _REPLAY_CACHE.pop(next(iter(_REPLAY_CACHE)), None)
+        _REPLAY_CACHE[sig_key] = current + MAX_SKEW_SECONDS
+    return True
 
 
 def handle_critical_breach(payload: dict) -> dict:
@@ -76,6 +95,8 @@ def handle_critical_breach(payload: dict) -> dict:
 
 def make_handler(secret: bytes) -> type[BaseHTTPRequestHandler]:
     class ContainmentHandler(BaseHTTPRequestHandler):
+        timeout = 5
+
         def log_message(self, fmt: str, *args) -> None:
             return
 
@@ -90,8 +111,11 @@ def make_handler(secret: bytes) -> type[BaseHTTPRequestHandler]:
                 return
 
             raw_body = self.rfile.read(length)
+            if len(raw_body) != length:
+                self.send_error(400, "truncated request body")
+                return
             sig = self.headers.get(SIGNATURE_HEADER, "")
-            if not verify_signature(secret, raw_body, sig):
+            if not verify_signature(secret, raw_body, sig, check_replay=True):
                 self.send_error(401, "invalid or expired webhook signature")
                 return
 

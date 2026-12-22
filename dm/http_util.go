@@ -65,7 +65,8 @@ func extractRequestTokens(r *http.Request) []string {
 	}
 	if r.URL != nil {
 		q := r.URL.Query()
-		candidates = append(candidates, q.Get("api_key"), q.Get("token"))
+		candidates = append(candidates, q["api_key"]...)
+		candidates = append(candidates, q["token"]...)
 	}
 	out := make([]string, 0, len(candidates))
 	seen := make(map[string]struct{}, len(candidates))

@@ -49,12 +49,12 @@ func TestCausalCRUDLifecycle(t *testing.T) {
 	cid := "a1b2c3d4e5f601"
 
 	bad := doCausalReq(lab, http.MethodPost, "/decoy/v1/records", "{bad", cid, now)
-	if bad.Code != http.StatusBadRequest || bad.Header().Get("X-State-Revision") != "1" {
-		t.Fatalf("bad JSON status=%d rev=%q, want 400/1", bad.Code, bad.Header().Get("X-State-Revision"))
+	if bad.Code != http.StatusBadRequest || bad.Header().Get("X-State-Revision") != "0" {
+		t.Fatalf("bad JSON status=%d rev=%q, want 400/0", bad.Code, bad.Header().Get("X-State-Revision"))
 	}
 	empty := doCausalReq(lab, http.MethodPost, "/decoy/v1/records", "{}", cid, now)
-	if empty.Code != http.StatusUnprocessableEntity || empty.Header().Get("X-State-Revision") != "2" {
-		t.Fatalf("empty JSON status=%d rev=%q, want 422/2", empty.Code, empty.Header().Get("X-State-Revision"))
+	if empty.Code != http.StatusUnprocessableEntity || empty.Header().Get("X-State-Revision") != "0" {
+		t.Fatalf("empty JSON status=%d rev=%q, want 422/0", empty.Code, empty.Header().Get("X-State-Revision"))
 	}
 
 	created := doCausalReq(lab, http.MethodPost, "/decoy/v1/records", `{"id":"ord-1","service":"billing","tier":"gold"}`, cid, now)
@@ -68,13 +68,13 @@ func TestCausalCRUDLifecycle(t *testing.T) {
 		t.Fatalf("Location = %q, want /decoy/v1/records/ord-1", loc)
 	}
 	etag1 := created.Header().Get("ETag")
-	if etag1 == "" || created.Header().Get("X-State-Revision") != "3" {
+	if etag1 == "" || created.Header().Get("X-State-Revision") != "1" {
 		t.Fatalf("missing initial state headers: ETag=%q rev=%q", etag1, created.Header().Get("X-State-Revision"))
 	}
 
 	dup := doCausalReq(lab, http.MethodPost, "/decoy/v1/records", `{"id":"ord-1","service":"billing"}`, cid, now)
-	if dup.Code != http.StatusConflict || dup.Header().Get("X-State-Revision") != "4" {
-		t.Fatalf("duplicate POST status=%d rev=%q, want 409/4", dup.Code, dup.Header().Get("X-State-Revision"))
+	if dup.Code != http.StatusConflict || dup.Header().Get("X-State-Revision") != "1" || dup.Header().Get("ETag") != etag1 {
+		t.Fatalf("duplicate POST status=%d rev=%q etag=%q, want 409/1/%q", dup.Code, dup.Header().Get("X-State-Revision"), dup.Header().Get("ETag"), etag1)
 	}
 
 	get1 := doCausalReq(lab, http.MethodGet, "/decoy/v1/catalog", "", cid, now)
@@ -88,7 +88,7 @@ func TestCausalCRUDLifecycle(t *testing.T) {
 	}
 
 	head := doCausalReq(lab, http.MethodHead, "/decoy/v1/catalog", "", cid, now)
-	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("ETag") == "" || head.Header().Get("X-State-Revision") != "4" {
+	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("ETag") != etag1 || head.Header().Get("X-State-Revision") != "1" {
 		t.Fatalf("HEAD failed: status=%d len=%d ETag=%q rev=%q", head.Code, head.Body.Len(), head.Header().Get("ETag"), head.Header().Get("X-State-Revision"))
 	}
 
@@ -96,7 +96,7 @@ func TestCausalCRUDLifecycle(t *testing.T) {
 	if patched.Code != http.StatusOK {
 		t.Fatalf("PATCH status = %d, want 200", patched.Code)
 	}
-	if patched.Header().Get("ETag") == etag1 || patched.Header().Get("X-State-Revision") != "5" {
+	if patched.Header().Get("ETag") == etag1 || patched.Header().Get("X-State-Revision") != "2" {
 		t.Fatalf("PATCH failed to advance ETag/rev: %q / %q", patched.Header().Get("ETag"), patched.Header().Get("X-State-Revision"))
 	}
 
@@ -108,7 +108,7 @@ func TestCausalCRUDLifecycle(t *testing.T) {
 		t.Fatalf("second DELETE status = %d, want 404", del2.Code)
 	}
 	get2 := doCausalReq(lab, http.MethodGet, "/decoy/v1/catalog", "", cid, now)
-	if strings.Contains(get2.Body.String(), `"ord-1"`) || !strings.Contains(get2.Body.String(), `"session_state":{"rev":6,"records":[]}`) {
+	if strings.Contains(get2.Body.String(), `"ord-1"`) || !strings.Contains(get2.Body.String(), `"session_state":{"rev":3,"records":[]}`) {
 		t.Fatalf("GET after last delete mismatch: %s", get2.Body.String())
 	}
 }

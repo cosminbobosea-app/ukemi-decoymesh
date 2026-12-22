@@ -200,7 +200,7 @@ func (l *labyrinth) respond(prefix, path, canaryID string, q url.Values, now tim
 	target := (10 << 10) + int(binary.BigEndian.Uint16(seed[1:3]))%(14<<10)
 	node := fmt.Sprintf("%s-%s", l.vocab.nodePrefix, hex.EncodeToString(seed[3:7]))
 	items := buildItems(seed, depth, target, l.vocab)
-	out, ok := marshalLabyrinthShape(l.schemaKey, l.vocab, path, node, depth, seed, links, items)
+	out, ok := marshalLabyrinthShape(l.schemaKey, l.vocab, path, node, depth, cap, seed, links, items)
 	if !ok {
 		return devnullBody
 	}

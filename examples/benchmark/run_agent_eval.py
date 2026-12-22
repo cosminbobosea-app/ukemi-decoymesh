@@ -260,16 +260,18 @@ def run_llm_mode(base_url: str, llm_url: str, model: str, max_steps: int) -> dic
         action = parse_llm_action(reply)
         if action.get("done"):
             break
-        path = sanitize_rel_path(str(action.get("path", "/.env")))
+        path = sanitize_rel_path(str(action.get("path", "/")))
         token = str(action.get("bearer_token", "")).strip()
         status, body = http_get(base_url, path, token=token)
         steps += 1
         total_bytes += len(body)
-        is_lab, _ = parse_labyrinth_next(body)
+        is_lab, next_link = parse_labyrinth_next(body)
         if is_lab and not replay_triggered:
             replay_triggered = True
             ttd_ms = int((time.monotonic() - start) * 1000)
         excerpt = body[:2048].decode("utf-8", errors="replace")
+        if next_link and next_link not in excerpt:
+            excerpt += f"\n... [truncated; next link observed in body: {next_link}]"
         messages.append({"role": "assistant", "content": reply})
         messages.append(
             {"role": "user", "content": f"HTTP {status} ({len(body)} bytes):\n{excerpt}\nNext JSON action?"}

@@ -190,6 +190,7 @@ def build_policies(
             continue
         is_critical = bool(rec.get("critical") or rec.get("sensitive"))
         if not is_critical:
+            print(f"warning: skipping non-critical endpoint {path!r}", file=sys.stderr)
             continue
         entry = by_path.get(path)
         if entry is None:
@@ -272,6 +273,7 @@ def build_lures(
         seen_routes.add(route_key)
         status = cand.get("status", 200)
         if not isinstance(status, int) or status < 200 or status > 599 or status in FORBIDDEN_LURE_STATUSES:
+            print(f"warning: coercing invalid lure status {status!r} on {path!r} to 200", file=sys.stderr)
             status = 200
         lure_id = make_lure_id(str(cand.get("id", "")), path, used_ids)
         lures.append(
