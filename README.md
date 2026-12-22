@@ -55,6 +55,8 @@ Internet -> Edge Proxy (Nginx / Caddy / Traefik)
 
 ## Performance & Benchmarks
 
+Historical release-by-release snapshots and comparisons are archived in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+
 ### Runtime Footprint & Throughput (`v2.0.0`)
 
 Measured on `linux/amd64` (4 vCPU Intel Xeon @ 2.00GHz, Go 1.24.3, `LURES_CONFIG=examples/lures/ai-agent-openapi.json`, `POLICIES_CONFIG` + `METRICS_ADDR` enabled):
