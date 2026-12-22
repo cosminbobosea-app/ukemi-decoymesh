@@ -258,7 +258,7 @@ export METRICS_ADDR="127.0.0.1:9090"
 # Non-loopback hosts fail fast at startup unless METRICS_ALLOW_NON_LOOPBACK=1 is explicitly set.
 ```
 
-Metrics use pre-registered, strictly bounded lure and seeded-source labels (`decoymesh_hits_total`, `decoymesh_canary_replays_total`, `decoymesh_canary_expired_total`, `decoymesh_labyrinth_pages_total`, `decoymesh_labyrinth_bytes_total`, `decoymesh_labyrinth_budget_exhausted_total`, `decoymesh_alerts_sent_total`, `decoymesh_alerts_dropped_total`, `decoymesh_tarpit_delayed_total`, `decoymesh_tarpit_bypassed_total`, `decoymesh_decide_verdicts_total`, `decoymesh_verify_token_hits_total`, `decoymesh_info`) and never expose client IPs, `ip_hash`, raw paths, `canary_id`, or secrets.
+Metrics use pre-registered, strictly bounded lure and seeded-source labels (`decoymesh_hits_total`, `decoymesh_canary_replays_total`, `decoymesh_canary_expired_total`, `decoymesh_labyrinth_pages_total`, `decoymesh_labyrinth_bytes_total`, `decoymesh_labyrinth_budget_exhausted_total`, `decoymesh_alerts_sent_total`, `decoymesh_alerts_dropped_total`, `decoymesh_alerts_failed_total`, `decoymesh_tarpit_delayed_total`, `decoymesh_tarpit_bypassed_total`, `decoymesh_decide_verdicts_total`, `decoymesh_verify_token_hits_total`, `decoymesh_info`) and never expose client IPs, `ip_hash`, raw paths, `canary_id`, or secrets.
 
 For downstream SOC alerting and automated banning without modifying `dm/alerts.go`:
 
@@ -283,6 +283,8 @@ rm -f dm
 ## Honest Limitations
 
 - **Not a WAF or anti-DDoS:** DecoyMesh provides high-signal tripwire detection, internal policy verdicts, and bounded diversion on decoy routes; it does **not** replace patching vulnerabilities, edge DDoS mitigation, or WAF/protocol protections against HTTP request smuggling/desync or synchronized race-condition attacks (`RaceHTTP`) on real routes.
+- **Proxy rate-limit parity:** Static edge `429 -> @devnull` and separate `zone=decoy_replay` (enabled when `route_prefix` is configured) are native to Nginx; standard Caddy requires an optional rate-limiting plugin for edge `429`, and Traefik uses a shared `decoy-ratelimit` middleware without separate replay zone isolation.
+- **Authorized scanners, DLP & NAT allowlisting:** Automated internal scanners (DAST/Nuclei/Burp), DLP link-checkers, or developers replaying discovered canary tokens will trigger genuine `canary_replay` events. Always exclude internal egress/NAT/load-balancer IPs via `BLOCKLIST_IGNORE_CIDRS` before enabling `/internal/decide`.
 - **Bounded causal sandbox, not a full-stack twin:** Opt-in `labyrinth.stateful_causality` stores at most `256` sessions (`8` records/session, `< 1 MiB` RAM cap) of sanitized synthetic fields; it is a bounded deception sandbox rather than a full-stack shadow twin or database replica.
 - **Fingerprinting & evasion:** Open-source defaults can be recognized and skipped by informed attackers. Always set unique `DECOY_SECRET` and `EDGE_KEY` per installation and customize `route_prefix`, `token_prefix`, `response_headers`, and decoy paths via `LURES_CONFIG` (with `-shadow` validation first).
 - **Cautious agents:** As shown in the lab comparison, an agent with abandonment heuristics exits after 1–2 large pages; attacks that never touch decoy routes or `seeded_sources` tokens are unaffected.

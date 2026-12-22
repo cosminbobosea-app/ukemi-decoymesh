@@ -4,6 +4,8 @@ This directory provides a **100% offline, Python 3 standard-library-only** bridg
 
 **Architecture boundary (Golden Rule 3):** `morluto/rea` (Node.js) and Ghidra (JVM) **never** run inside `dm/`. The Go sidecar keeps `0` external dependencies and consumes only static JSON contracts (`POLICIES_CONFIG`, `LURES_CONFIG`) plus cryptographically signed webhooks.
 
+> **Schema note:** `sample_evidence.json` is a reference Evidence contract; map your installed `morluto/rea` / Ghidra JSON output keys to this shape before automating CI runs.
+
 ## 1. Pre-Deploy CI Contract Extraction
 
 Run `morluto/rea` offline against your own client artifact (binary, APK, or web bundle) in CI, then convert the Evidence JSON snapshot:

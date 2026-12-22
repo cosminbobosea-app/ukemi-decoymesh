@@ -8,6 +8,7 @@
 export OTLP_ENDPOINT=http://localhost:4318/v1/logs
 # Optional, only from the environment — never hardcode secrets:
 # export OTLP_AUTH_HEADER="Authorization: Bearer <token>"
+# export WEBHOOK_SIGNING_SECRET="<32+ char shared HMAC secret>"
 python3 relay.py            # listens on 127.0.0.1:8899 (RELAY_PORT to change)
 ```
 
