@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -26,33 +27,47 @@ func (g *aggregator) emitDrops(evs []dropLogEvent) {
 }
 
 func (g *aggregator) deliver(url string) {
-	client := &http.Client{
-		Timeout:       3 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	newClient := func() *http.Client {
+		return &http.Client{
+			Timeout:       3 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	}
-	outCh, prioCh := g.out, g.priorityOut
-	for outCh != nil || prioCh != nil {
-		if outCh == nil {
-			select {
-			case a, ok := <-prioCh:
-				if !ok {
-					return
+	var wg sync.WaitGroup
+	outClosed := make(chan struct{})
+	// Dedicated goroutine for priorityOut so slow public-lure retries never head-of-line block seeded alerts.
+	if g.priorityOut != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := newClient()
+			for {
+				select {
+				case a, ok := <-g.priorityOut:
+					if !ok {
+						return
+					}
+					g.deliverOne(c, url, a)
+				case <-outClosed:
+					for {
+						select {
+						case a, ok := <-g.priorityOut:
+							if !ok {
+								return
+							}
+							g.deliverOne(c, url, a)
+						default:
+							return
+						}
+					}
 				}
-				g.deliverOne(client, url, a)
-			default:
-				return
 			}
-			continue
-		}
-		a, ok, fromPrio := recvAlert(prioCh, outCh)
-		if !ok {
-			if fromPrio {
-				prioCh = nil
-			} else {
-				outCh = nil
-			}
-			continue
-		}
-		g.deliverOne(client, url, a)
+		}()
 	}
+	c := newClient()
+	for a := range g.out {
+		g.deliverOne(c, url, a)
+	}
+	close(outClosed)
+	wg.Wait()
 }

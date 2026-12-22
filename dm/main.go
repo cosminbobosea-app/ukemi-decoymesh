@@ -85,13 +85,14 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	cl := s.activeLures()
 	now, ip, p := time.Now(), s.clientIP(r), effectivePrefix(s.keys.prefix(), cl.evasion.routePrefix)
-	routeKey := r.Method + " " + normalizePolicyPath(r.URL.Path)
+	normPath := normalizePolicyPath(r.URL.Path)
+	routeKey := r.Method + " " + normPath
 	lureDef, isConfigLure := cl.byRoute[routeKey]
 	lure, lureName := byte(0), ""
 	switch {
 	case isConfigLure:
 		lure, lureName = cl.codes[routeKey], lureDef.ID
-	case hasAnyPrefix(r.URL.Path, effectivePrefixes(s.keys.prefixes(), cl.evasion.routePrefix)):
+	case hasAnyPrefix(normPath, effectivePrefixes(s.keys.prefixes(), cl.evasion.routePrefix)):
 		lure, lureName = 3, lureNames[3]
 	default:
 		http.NotFound(w, r)

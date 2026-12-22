@@ -42,15 +42,36 @@ func (k keyring) effectiveMaxAgeDays() int {
 
 func day(t time.Time) uint16 { return uint16(t.Unix() / 86400) }
 
-// mint: day(2) | lure(1) | nonce(7) | sig(10) = 32 base32 chars.
+// mint: masked(day(2)|lure(1)) | nonce(7) | sig(10) = 32 base32 chars (v2, uniform prefix).
 func (k keyring) mint(lure byte, now time.Time) string {
-	b := make([]byte, 10, 20)
-	binary.BigEndian.PutUint16(b, day(now))
-	b[2] = lure
-	if _, err := rand.Read(b[3:10]); err != nil {
+	p := make([]byte, 10, 20)
+	binary.BigEndian.PutUint16(p, day(now))
+	p[2] = lure
+	if _, err := rand.Read(p[3:10]); err != nil {
 		panic(err)
 	}
-	return b32.EncodeToString(append(b, k.mac("canary", b)[:10]...))
+	sig := macWith(k.secret, "canary-v2", p)[:10]
+	mask := macWith(k.secret, "tok-mask", p[3:10])[:3]
+	out := make([]byte, 20)
+	out[0], out[1], out[2] = p[0]^mask[0], p[1]^mask[1], p[2]^mask[2]
+	copy(out[3:10], p[3:10])
+	copy(out[10:20], sig)
+	return b32.EncodeToString(out)
+}
+
+func checkWithSecret(sec, b []byte) (uint16, byte, bool) {
+	mask := macWith(sec, "tok-mask", b[3:10])[:3]
+	var p [10]byte
+	p[0], p[1], p[2] = b[0]^mask[0], b[1]^mask[1], b[2]^mask[2]
+	copy(p[3:10], b[3:10])
+	if hmac.Equal(b[10:], macWith(sec, "canary-v2", p[:])[:10]) {
+		return binary.BigEndian.Uint16(p[:2]), p[2], true
+	}
+	// Legacy v1 unmasked token verification compatibility.
+	if hmac.Equal(b[10:], macWith(sec, "canary", b[:10])[:10]) {
+		return binary.BigEndian.Uint16(b[:2]), b[2], true
+	}
+	return 0, 0, false
 }
 
 type verdict int
@@ -69,19 +90,19 @@ func (k keyring) check(tok string, now time.Time) (verdict, byte, string) {
 	if err != nil || len(b) != 20 {
 		return invalid, 0, ""
 	}
-	ok := hmac.Equal(b[10:], macWith(k.secret, "canary", b[:10])[:10])
+	d, lure, ok := checkWithSecret(k.secret, b)
 	if !ok && len(k.prevSecret) > 0 {
-		ok = hmac.Equal(b[10:], macWith(k.prevSecret, "canary", b[:10])[:10])
+		d, lure, ok = checkWithSecret(k.prevSecret, b)
 	}
 	if !ok {
 		return invalid, 0, ""
 	}
 	id := hex.EncodeToString(b[3:10])
-	age := int(day(now)) - int(binary.BigEndian.Uint16(b))
+	age := int(day(now)) - int(d)
 	if age < -1 || age > k.effectiveMaxAgeDays() {
-		return expired, b[2], id
+		return expired, lure, id
 	}
-	return valid, b[2], id
+	return valid, lure, id
 }
 
 func prefixFor(secret []byte) string {
