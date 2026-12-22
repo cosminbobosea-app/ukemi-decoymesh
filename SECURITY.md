@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| 1.9.x (latest `v1.9.1`) | Yes |
-| < 1.9.1 | No — upgrade to `v1.9.1` |
+| 2.0.x (latest `v2.0.0`) | Yes |
+| < 2.0.0 | No — upgrade to `v2.0.0` |
 
 ## Defensive Scope
 

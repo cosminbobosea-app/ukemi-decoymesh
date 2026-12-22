@@ -1,6 +1,6 @@
 # Real-World Production Use Cases
 
-This guide provides six copy-paste-ready deployment playbooks for **Ukemi - DecoyMesh** (`v1.9.1`). Every scenario operates strictly defensively, uses only the Go standard library sidecar (`0` external dependencies), and keeps real application traffic untouched.
+This guide provides six copy-paste-ready deployment playbooks for **Ukemi - DecoyMesh** (`v2.0.0`). Every scenario operates strictly defensively, uses only the Go standard library sidecar (`0` external dependencies), and keeps real application traffic untouched.
 
 - [Scenario 1: Catching Autonomous AI Recon Agents on a Public SaaS API](#scenario-1-catching-autonomous-ai-recon-agents-on-a-public-saas-api)
 - [Scenario 2: Detecting Silent SQL Injection or Stolen Database Backups](#scenario-2-detecting-silent-sql-injection-or-stolen-database-backups)
