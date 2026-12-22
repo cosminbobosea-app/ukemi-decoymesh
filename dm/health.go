@@ -19,7 +19,7 @@ func handleHealthz(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
-		io.WriteString(w, `{"status":"ok"}`+"\n")
+		_, _ = io.WriteString(w, `{"status":"ok"}`+"\n")
 	}
 	return true
 }

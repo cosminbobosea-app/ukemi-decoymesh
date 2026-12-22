@@ -258,13 +258,14 @@ export METRICS_ADDR="127.0.0.1:9090"
 # Non-loopback hosts fail fast at startup unless METRICS_ALLOW_NON_LOOPBACK=1 is explicitly set.
 ```
 
-Metrics use pre-registered, strictly bounded lure and seeded-source labels (`decoymesh_hits_total`, `decoymesh_canary_replays_total`, `decoymesh_canary_expired_total`, `decoymesh_labyrinth_pages_total`, `decoymesh_labyrinth_bytes_total`, `decoymesh_labyrinth_budget_exhausted_total`, `decoymesh_alerts_sent_total`, `decoymesh_alerts_dropped_total`, `decoymesh_alerts_failed_total`, `decoymesh_tarpit_delayed_total`, `decoymesh_tarpit_bypassed_total`, `decoymesh_decide_verdicts_total`, `decoymesh_verify_token_hits_total`, `decoymesh_info`) and never expose client IPs, `ip_hash`, raw paths, `canary_id`, or secrets.
+Metrics use pre-registered, strictly bounded lure and seeded-source labels (`decoymesh_hits_total`, `decoymesh_canary_replays_total`, `decoymesh_canary_expired_total`, `decoymesh_labyrinth_pages_total`, `decoymesh_labyrinth_bytes_total`, `decoymesh_labyrinth_budget_exhausted_total`, `decoymesh_alerts_sent_total`, `decoymesh_alerts_dropped_total`, `decoymesh_alerts_failed_total`, `decoymesh_tarpit_delayed_total`, `decoymesh_tarpit_bypassed_total`, `decoymesh_decide_verdicts_total`, `decoymesh_verify_token_hits_total`, `decoymesh_active_breaches`, `decoymesh_tainted_ips`, `decoymesh_causal_sessions`, `decoymesh_info`) and never expose client IPs, `ip_hash`, raw paths, `canary_id`, or secrets.
 
-For downstream SOC alerting and automated banning without modifying `dm/alerts.go`:
+For downstream SOC alerting, `/internal/decide` gating, and automated banning without modifying `dm/alerts.go`:
 
 - **Slack, Discord & Wazuh webhook relay:** [`examples/webhooks/README.md`](examples/webhooks/README.md) (Python 3 stdlib-only Slack Block Kit, Discord Embeds, and Wazuh JSON relay).
 - **OpenTelemetry (OTLP/HTTP) log relay:** [`examples/webhooks/otlp/README.md`](examples/webhooks/otlp/README.md) (Python 3 stdlib-only OTLP/HTTP JSON log relay, contributed in [#9](https://github.com/cosminbobosea-app/ukemi-decoymesh/pull/9)).
 - **HMAC-verified containment receiver:** [`examples/webhooks/containment.py`](examples/webhooks/containment.py) (verifies `X-DecoyMesh-Signature` over exact raw body bytes with a 300s replay window).
+- **Optional `/internal/decide` proxy snippets (`CONTROL_KEY`):** [`examples/integrations/decide-proxy-snippets.md`](examples/integrations/decide-proxy-snippets.md) (Nginx `auth_request`, Caddy `forward_auth`, Traefik `forwardAuth`).
 - **Offline `morluto/rea` + Ghidra Evidence bridge:** [`examples/rea-ghidra/README.md`](examples/rea-ghidra/README.md) (Python 3 stdlib-only converter generating strict `policies.json` and `lures.json` drafts outside `dm/`).
 - **Fail2ban & CrowdSec parsers:** [`examples/integrations/README.md`](examples/integrations/README.md) (explicitly respects the privacy boundary: `dm` `stdout` logs daily-rotating `ip_hash` pseudonyms only, so IP-banning filters consume webhook relay logs carrying raw client IPs).
 

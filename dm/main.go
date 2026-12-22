@@ -141,7 +141,7 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			minted = formatCanaryToken(s.keys.mint(lure, now), cl.evasion.tokenPrefix)
 		}
 		body := strings.ReplaceAll(strings.ReplaceAll(lureDef.RenderBody(minted), "{{PREFIX}}", p), "{{HOST}}", safeHost(r.Host))
-		io.WriteString(w, body+"\n")
+		_, _ = io.WriteString(w, body+"\n")
 		return
 	}
 	applyResponseHeaders(w, cl.evasion.respHeaders)
@@ -230,7 +230,9 @@ func main() {
 	go func() { g.deliver(webhookURL); close(deliverDone) }()
 	tp, d := newReplayTarpit(cfg.EffectiveReplayDelayMS(), m), mustInitDecisionEngine(m)
 	wireRuntimeGauges(m, d, l)
-	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, controlKey: mustLoadControlKey(edge), alerts: g, hits: h, lab: l, lures: cl, metrics: m, tarpit: tp, decide: d}
+	ctrlKey := mustLoadControlKey(edge)
+	warnRuntimeConfig(edge, prevEdge, secret, prevSecret, ctrlKey)
+	srv := server{keys: keys, edgeKey: edge, prevEdgeKey: prevEdge, controlKey: ctrlKey, alerts: g, hits: h, lab: l, lures: cl, metrics: m, tarpit: tp, decide: d}
 	s := &http.Server{
 		Addr: addr, Handler: http.MaxBytesHandler(srv, 4<<10),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 << 10,

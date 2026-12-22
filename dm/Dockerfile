@@ -1,5 +1,5 @@
 # Stage 1: build a static Go binary with zero external dependencies
-FROM golang:1.22-alpine AS builder
+FROM golang:1.24-alpine AS builder
 ARG VERSION=dev
 
 RUN apk add --no-cache ca-certificates

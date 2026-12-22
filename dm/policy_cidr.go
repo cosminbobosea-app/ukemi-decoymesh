@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -107,4 +108,81 @@ func (cs *causalStore) sessionCount() int {
 	defer cs.mu.Unlock()
 	cs.evictLocked(time.Now())
 	return len(cs.sessions)
+}
+
+func validateLureMeta(id, contentType string) error {
+	if len(id) == 0 || len(id) > 64 {
+		return fmt.Errorf("lure id length %d out of range (1..64)", len(id))
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+			return fmt.Errorf("lure id %q contains invalid character %q", id, c)
+		}
+	}
+	if len(contentType) > 128 {
+		return fmt.Errorf("lure %q: content_type exceeds 128 bytes", id)
+	}
+	for i := 0; i < len(contentType); i++ {
+		if contentType[i] < 0x20 || contentType[i] > 0x7e {
+			return fmt.Errorf("lure %q: content_type contains non-printable or control byte", id)
+		}
+	}
+	return nil
+}
+
+func hasLowEntropy(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	var seen [256]bool
+	uniq := 0
+	for i := 0; i < len(s); i++ {
+		if !seen[s[i]] {
+			seen[s[i]] = true
+			uniq++
+		}
+	}
+	return uniq < 8
+}
+
+func warnWeakSecret(name, val string) {
+	if hasLowEntropy(val) {
+		slog.Warn("low_entropy_secret", "env", name, "hint", "generate with openssl rand -hex 32")
+	}
+}
+
+func evictTaintedSlotLocked(d *decisionEngine, now time.Time) {
+	pruneExpiredTaintedLocked(d, now)
+	for d.taintedLRU.Len() >= maxTaintedIPs {
+		back := d.taintedLRU.Back()
+		if back == nil {
+			return
+		}
+		e := d.taintedLRU.Remove(back).(*taintedEntry)
+		delete(d.tainted, e.ip)
+	}
+}
+
+func pruneExpiredTaintedLocked(d *decisionEngine, now time.Time) {
+	for el := d.taintedLRU.Back(); el != nil; {
+		prev := el.Prev()
+		e := el.Value.(*taintedEntry)
+		if !now.Before(e.expires) {
+			d.taintedLRU.Remove(el)
+			delete(d.tainted, e.ip)
+		}
+		el = prev
+	}
+}
+
+func warnRuntimeConfig(edge, prevEdge, secret, prevSecret, ctrl string) {
+	warnWeakSecret("DECOY_SECRET", secret)
+	warnWeakSecret("DECOY_SECRET_PREVIOUS", prevSecret)
+	warnWeakSecret("EDGE_KEY", edge)
+	warnWeakSecret("EDGE_KEY_PREVIOUS", prevEdge)
+	warnWeakSecret("CONTROL_KEY", ctrl)
+	if os.Getenv("POLICIES_CONFIG") != "" && strings.TrimSpace(os.Getenv("BLOCKLIST_IGNORE_CIDRS")) == "" {
+		slog.Warn("missing_ignore_cidrs", "hint", "set BLOCKLIST_IGNORE_CIDRS for internal proxies/NATs when using POLICIES_CONFIG")
+	}
 }

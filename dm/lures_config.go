@@ -114,8 +114,8 @@ func (c *LuresConfig) Validate() error {
 }
 
 func validateLure(l *LureDef, defaultCT string, seenID, seenRoute map[string]struct{}) error {
-	if l.ID == "" {
-		return errors.New("lure id must not be empty")
+	if err := validateLureMeta(l.ID, l.ContentType); err != nil {
+		return err
 	}
 	if _, dup := seenID[l.ID]; dup {
 		return fmt.Errorf("duplicate lure id: %q", l.ID)

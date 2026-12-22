@@ -23,20 +23,22 @@ type hitEntry struct {
 }
 
 type hitAggregator struct {
-	mu         sync.Mutex
-	log        *slog.Logger
-	lru        *list.List
-	byKey      map[string]*list.Element
-	budget     int
-	reset      time.Time
-	suppressed int
+	mu               sync.Mutex
+	log              *slog.Logger
+	lru              *list.List
+	byKey            map[string]*list.Element
+	budget           int
+	reset            time.Time
+	suppressed       int
+	suppressedByLure map[string]int
 }
 
 func newHitAggregator(logger *slog.Logger) *hitAggregator {
 	return &hitAggregator{
-		log:   logger,
-		lru:   list.New(),
-		byKey: map[string]*list.Element{},
+		log:              logger,
+		lru:              list.New(),
+		byKey:            map[string]*list.Element{},
+		suppressedByLure: map[string]int{},
 	}
 }
 
@@ -62,6 +64,8 @@ func (h *hitAggregator) emitEvents(events []hitLogEvent) {
 	lg := h.logger()
 	for _, ev := range events {
 		switch {
+		case ev.suppressed > 0 && ev.lure != "":
+			lg.Info("decoy_hit", "lure", ev.lure, "suppressed", ev.suppressed)
 		case ev.suppressed > 0:
 			lg.Info("decoy_hit", "suppressed", ev.suppressed)
 		case ev.count > 0:
@@ -72,6 +76,19 @@ func (h *hitAggregator) emitEvents(events []hitLogEvent) {
 	}
 }
 
+func (h *hitAggregator) addSuppressed(lure string, n int) {
+	h.suppressed += n
+	if lure == "" {
+		return
+	}
+	if h.suppressedByLure == nil {
+		h.suppressedByLure = map[string]int{}
+	}
+	if _, ok := h.suppressedByLure[lure]; ok || len(h.suppressedByLure) < maxHitEntries {
+		h.suppressedByLure[lure] += n
+	}
+}
+
 // rollWindow resets the per-minute budget and appends any suppressed summary event.
 func (h *hitAggregator) rollWindow(now time.Time, out *[]hitLogEvent) {
 	if h.reset.IsZero() {
@@ -79,7 +96,13 @@ func (h *hitAggregator) rollWindow(now time.Time, out *[]hitLogEvent) {
 		return
 	}
 	if now.Sub(h.reset) >= hitWindow {
-		if h.suppressed > 0 {
+		if len(h.suppressedByLure) > 0 {
+			for lure, n := range h.suppressedByLure {
+				*out = append(*out, hitLogEvent{lure: lure, suppressed: n})
+			}
+			clear(h.suppressedByLure)
+			h.suppressed = 0
+		} else if h.suppressed > 0 {
 			*out = append(*out, hitLogEvent{suppressed: h.suppressed})
 			h.suppressed = 0
 		}
@@ -98,7 +121,7 @@ func (h *hitAggregator) remove(el *list.Element, out *[]hitLogEvent) {
 		h.budget--
 		return
 	}
-	h.suppressed += e.extra
+	h.addSuppressed(e.lure, e.extra)
 }
 
 // record logs the first hit per key immediately (outside mutex) and aggregates repeats.
@@ -119,7 +142,7 @@ func (h *hitAggregator) record(lure, path, ipHash string, now time.Time) {
 	}
 	if h.budget <= 0 {
 		// Global log budget exhausted: count in O(1) without growing LRU under floods.
-		h.suppressed++
+		h.addSuppressed(lure, 1)
 		h.mu.Unlock()
 		h.emitEvents(events)
 		return

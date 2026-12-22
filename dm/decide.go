@@ -97,14 +97,7 @@ func (d *decisionEngine) recordReplay(ip, source string, isSeeded bool, now time
 			el.Value.(*taintedEntry).expires = exp
 			d.taintedLRU.MoveToFront(el)
 		} else {
-			for d.taintedLRU.Len() >= maxTaintedIPs {
-				back := d.taintedLRU.Back()
-				if back == nil {
-					break
-				}
-				e := d.taintedLRU.Remove(back).(*taintedEntry)
-				delete(d.tainted, e.ip)
-			}
+			evictTaintedSlotLocked(d, now)
 			d.tainted[ip] = d.taintedLRU.PushFront(&taintedEntry{ip: ip, expires: exp})
 		}
 	}
