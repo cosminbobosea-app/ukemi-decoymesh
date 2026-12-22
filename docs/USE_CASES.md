@@ -320,7 +320,7 @@ Credential harvesting and internal-mesh probing across microservices running in 
 
 1. **Create the Kubernetes Secret out-of-band and deploy the hardened sidecar:**
 
-The manifest [`examples/k8s/deployment-sidecar.yaml`](../examples/k8s/deployment-sidecar.yaml) runs `ghcr.io/cosminbobosea-app/ukemi-decoymesh:v1.7.1` with `runAsNonRoot: true`, `runAsUser: 65532`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, `automountServiceAccountToken: false`, and loopback `exec` probes invoking `["/dm", "-healthcheck"]`.
+The manifest [`examples/k8s/deployment-sidecar.yaml`](../examples/k8s/deployment-sidecar.yaml) runs `ghcr.io/cosminbobosea-app/ukemi-decoymesh:v2.0.0` with `runAsNonRoot: true`, `runAsUser: 65532`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `seccompProfile: RuntimeDefault`, `automountServiceAccountToken: false`, and loopback `exec` probes invoking `["/dm", "-healthcheck"]`.
 
 ```bash
 kubectl create secret generic decoymesh-secrets \

@@ -52,7 +52,7 @@ Because DecoyMesh alerts carry raw client IPs for incident response, restrict fi
 
 ## Signed Containment Receiver (`containment.py`)
 
-`containment.py` is a Python 3 stdlib-only reference receiver for **v1.8.0 signed action webhooks**. When `WEBHOOK_SIGNING_SECRET` (`>= 32` chars) is set on the `dm` sidecar, every outbound webhook POST carries:
+`containment.py` is a Python 3 stdlib-only reference receiver for **v1.8.0+ signed action webhooks** (with optional append-only JSONL audit logging via `CONTAINMENT_LOG_PATH` added in `v2.0.0`). When `WEBHOOK_SIGNING_SECRET` (`>= 32` chars) is set on the `dm` sidecar, every outbound webhook POST carries:
 
 ```text
 X-DecoyMesh-Signature: t=<unix_seconds>,v1=<hex_hmac_sha256(t + "." + raw_body)>
