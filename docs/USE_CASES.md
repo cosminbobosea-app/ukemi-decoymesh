@@ -1,6 +1,6 @@
 # Real-World Production Use Cases
 
-This guide provides six copy-paste-ready deployment playbooks for **Ukemi - DecoyMesh** (`v1.8.0`). Every scenario operates strictly defensively, uses only the Go standard library sidecar (`0` external dependencies), and keeps real application traffic untouched.
+This guide provides six copy-paste-ready deployment playbooks for **Ukemi - DecoyMesh** (`v1.9.0`). Every scenario operates strictly defensively, uses only the Go standard library sidecar (`0` external dependencies), and keeps real application traffic untouched.
 
 - [Scenario 1: Catching Autonomous AI Recon Agents on a Public SaaS API](#scenario-1-catching-autonomous-ai-recon-agents-on-a-public-saas-api)
 - [Scenario 2: Detecting Silent SQL Injection or Stolen Database Backups](#scenario-2-detecting-silent-sql-injection-or-stolen-database-backups)
@@ -149,6 +149,8 @@ DecoyMesh allocates byte codes deterministically in opposite directions within t
 - `seeded_sources` grow **top-down** (`255, 254, ...`).
 
 Because `prod-db-api-keys` receives code `255` from the top end, adding new HTTP lures to `lures.json` later never shifts the byte code or breaks attribution of canary rows already planted in your database.
+
+> **Append-only rule:** Always **append** new entries at the end of `seeded_sources` (and custom `lures`). Never reorder or delete an earlier `seeded_sources` entry while tokens minted from it remain live—shifting indices reassigns byte codes (`255, 254, ...`) and breaks attribution for already-planted tokens. If you retire a source, leave its name in place as a reserved slot or rotate `DECOY_SECRET` after all old tokens expire.
 
 ### What Happens When Triggered
 
