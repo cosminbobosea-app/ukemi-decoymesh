@@ -7,9 +7,9 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
 ![Ukemi - DecoyMesh demo: catches attackers and AI agents replaying fake keys with zero-false-positive alerts and a fake API labyrinth while real users stay untouched](examples/demo/demo.gif)
 
-Out-of-band deception, cryptographic canary tripwire, and asymmetric cost engine for APIs and autonomous AI agents.
+Zero-noise stolen-credential detection and inline breach circuit breaker for APIs.
 
-Ukemi - DecoyMesh runs as a lightweight sidecar next to your real application using **only the Go standard library** (zero external dependencies) with native templates for **Nginx, Caddy, Traefik**, and a hardened **Kubernetes** sidecar manifest. It handles only explicit decoy routes that legitimate clients never call, mints verifiable HMAC canary tokens, alerts on confirmed replay, exposes optional loopback-only Prometheus `/metrics`, ships with SLSA build provenance and container SBOMs, and diverts persistent agents into a bounded deterministic labyrinth while keeping real application traffic untouched.
+Ukemi - DecoyMesh is a `6.4 MiB`, **zero-dependency Go sidecar** that sits *beside* your app — never in front of legitimate traffic (native **Nginx, Caddy, Traefik**, and hardened **Kubernetes** support, fail-open). Random `/.env` scans fire **zero alerts**. Only when a cryptographically signed canary credential (`canary-v2` HMAC, planted in unused routes, DBs, Git, or CI) is **actively replayed** does it emit one verified alert (optional HMAC-signed webhooks and loopback Prometheus `/metrics`, SLSA-attested builds + SBOMs), optionally trip a sub-millisecond `BREACH_ACTIVE` circuit breaker via `/internal/decide`, and divert the attacker into a bounded synthetic API sandbox (max 20 steps).
 
 ## Real-World Use Cases
 
