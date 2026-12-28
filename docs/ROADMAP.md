@@ -61,6 +61,7 @@ Any future work accepted into this repository must preserve:
 | C2 | **Cloud & DevOps artifacts** | Templates/generators for `.kubeconfig`, `~/.aws/credentials`, Terraform `.tfvars`, `.docker/config.json`, and CI secret stubs containing verifiable `seeded_sources` tokens. | `examples/canaries/` |
 | C3 | **Network & DB credential lures** | Generators for WireGuard `.conf` stubs, SSH `config`/comment tokens, and `.pgpass` / database connection URI lures routed to decoy endpoints. | `examples/canaries/` |
 | C4 | **Companion non-HTTP listeners** | Separate optional listeners (outside `dm/`) for DNS callback tripwires (A/TXT/NXDOMAIN) and lightweight SSH/SMB/RDP/DB credential-capture relays emitting HMAC-signed DecoyMesh webhooks. | Separate companion repo or `examples/` |
+| C5 | **Benign decoy backup archives** | Stdlib-only generator (`tarfile` / `zipfile`) building realistic small `.tar.gz` / `.zip` decoys (`dump.sql`, `.env`, `.kubeconfig`) with embedded `canary-v2` / `seeded_sources` tokens for delayed offline exfiltration attribution. Strictly non-destructive (no tar/zip bombs). | `examples/canaries/` |
 
 ---
 
