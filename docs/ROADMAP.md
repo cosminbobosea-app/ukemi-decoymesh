@@ -105,6 +105,53 @@ Any future work accepted into this repository must preserve:
 
 ---
 
+## Track G — Auto-Generated Non-Deterministic Polymorphic Labyrinth (Design)
+
+*Goal: evolve beyond the current 4 fixed JSON struct templates in `dm/labyrinth_shapes.go` (which are deterministic from `HMAC(seed)` and Go struct field order) into a truly auto-generated, non-deterministic deception surface — with zero runtime LLMs and zero external Go dependencies.*
+
+### Separation of Verification vs. Representation
+
+- **Strictly cryptographic & bounded (unchanged):** AES-256-GCM cursor verification (`canary_id`, `depth <= 20`, TTL), global egress cap (`8 MiB/min`), per-response cap (`<= 32 KiB`), and `dm/` invariants (`0` deps, `<= 250` lines/file).
+- **Non-deterministic (`crypto/rand`):** response structure, key naming/ordering, array ordering, formatting, size distribution, and navigation placement.
+
+### Five Variation Axes
+
+| ID | Axis | Design Scope |
+| --- | --- | --- |
+| G1 | **Structural / grammar generation** | Procedural AST/node generator producing variable nesting (`1..4`), mixed value types (`string`, `int`, `float`, `bool`, `null`, nested objects/arrays), and domain-derived or auto-composed key names instead of the 4 fixed templates (`rest_cursor`, `cloud_list`, `graphql_relay`, `hal_links`). |
+| G2 | **Non-deterministic ordering** | Custom ordered serializer using **Fisher-Yates shuffling seeded from `crypto/rand`** for object keys, array items, and continuation links — eliminating byte-for-byte identical replays and fixed Go `struct` serialization signatures. |
+| G3 | **Format, spacing & size jitter** | Alternate between compact and indented JSON, `NDJSON`, `application/problem+json` (RFC 7807), and minimal YAML/XML with variable response sizes rather than a fixed `[8 KiB, 32 KiB]` envelope profile, plus plausible error shapes (`403`/`429`/`503` with `Retry-After`). |
+| G4 | **Multi-vector navigation** | Rotate cursor placement dynamically across `Link:` headers (RFC 8288), `Location:` redirects (`303`/`307`), RESTful path segments, relative/absolute URLs, and variable body field names (`next`, `href`, `continuation`, etc.), with variable branching factor and controlled cycles/dead-ends. |
+| G5 | **Behavioral & ephemeral variance** | Vary responses coherently with query parameters (`limit`, `offset`, `filter`, `sort`) and HTTP methods; mint fresh ephemeral `request_id`, jittered timestamps, and weak/strong `ETag` values per response. |
+
+### Entropy Modes (Consistency vs. Anti-Fingerprinting Trade-Off)
+
+| Mode | Behavior | Best For |
+| --- | --- | --- |
+| **`entropy: "request"`** | Full schema, key order, and formatting generated fresh from `crypto/rand` on every HTTP request. | Maximum resistance against response hashing, caching, and static scanner fingerprinting. |
+| **`entropy: "session"`** | Generated from `crypto/rand` once per `canary_id` (unique across installs and sessions) and cached briefly in bounded session memory (`TTL` + LRU cap). | Agents/world-models performing `GET(url) == GET(url)` consistency checks inside the same session. |
+
+### Proposed Module Boundary & Opt-In Config
+
+- `dm/poly_gen.go` (`<= 250` lines): procedural AST generator + `crypto/rand` Fisher-Yates ordered serializer (`json`, `ndjson`, `problem`, optional minimal `yaml`/`xml`).
+- `dm/poly_nav.go` (`<= 250` lines): variable cursor-carrier encoder (`Link:`, `Location:`, REST paths, dynamic body keys).
+- Opt-in schema in `lures.json` (disabled by default to preserve 100% compatibility with existing tests and contracts):
+
+```json
+"polymorphic": {
+  "enabled": true,
+  "entropy": "session",
+  "formats": ["json", "ndjson", "problem"],
+  "max_depth": 3
+}
+```
+
+### Honest Limit
+
+Without runtime LLMs or heavy compute, procedural non-deterministic polymorphism defeats static signature detectors, hash-based deduplication, and shallow crawlers — it still does **not** synthesize arbitrary real-world business logic across dozens of free-form steps by a frontier AI agent.
+
+---
+
 ## Community Demand Gates
 
 Work is pulled from this roadmap only when at least one concrete signal exists:
@@ -117,5 +164,6 @@ Work is pulled from this roadmap only when at least one concrete signal exists:
 | **Track D (Ecosystem)** | Contributors picking up Issues `#5`–`#7`, or explicit operator requests for a specific proxy/SIEM. |
 | **Track E (Verification)** | Before any major architectural release (`v2.2+` / `v3.0`) or upon sponsorship of compute/LLM benchmark runs. |
 | **Track F (Research)** | Academic/practitioner collaboration, speaking/case-study invitation, or dedicated research sponsorship. |
+| **Track G (Polymorphic Labyrinth)** | Red-team/community evidence of template fingerprinting on `labyrinth_shapes.go`, or demand for stronger anti-evasion against autonomous agents. |
 
-If you want to sponsor, collaborate on, or claim any item above, open a GitHub issue or discussion referencing its ID (for example, `A1`, `B3`, or `C1`).
+If you want to sponsor, collaborate on, or claim any item above, open a GitHub issue or discussion referencing its ID (for example, `A1`, `B3`, `C1`, or `G1`).
