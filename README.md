@@ -5,7 +5,7 @@
 [![Go 1.22+](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white)](dm/go.mod)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-0%20%28stdlib%20only%29-brightgreen)](dm/go.mod)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)](LICENSE)
-![Ukemi - DecoyMesh demo: catches attackers and AI agents replaying fake keys with zero-false-positive alerts and a fake API labyrinth while real users stay untouched](examples/demo/demo.gif)
+![Ukemi - DecoyMesh v2.2.0 demo: 1) one-command -init and -check setup, 2) real users hit 200 OK while /.env scans fire zero alerts, 3) replayed canary-v2 tokens trigger an HMAC-signed webhook and sub-ms BREACH_ACTIVE circuit breaker, 4) 6.5 MiB binary with 0 external Go deps](examples/demo/demo.gif)
 
 Zero-noise stolen-credential detection and inline breach circuit breaker for APIs.
 
