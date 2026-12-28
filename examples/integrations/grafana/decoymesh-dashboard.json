@@ -1,0 +1,143 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "description": "Prometheus data source scraping Ukemi - DecoyMesh /metrics",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "annotations": { "list": [] },
+  "description": "Operational dashboard for Ukemi - DecoyMesh bounded deception sidecar (zero-PII decoymesh_* metrics).",
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "id": null,
+  "links": [],
+  "liveNow": false,
+  "panels": [
+    {
+      "id": 1,
+      "title": "Active Breaches",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [{ "expr": "decoymesh_active_breaches", "legendFormat": "active", "refId": "A" }],
+      "fieldConfig": { "defaults": { "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } }, "overrides": [] }
+    },
+    {
+      "id": 2,
+      "title": "Tainted Actor IPs",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [{ "expr": "decoymesh_tainted_ips", "legendFormat": "tainted", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "title": "Causal Sandbox Sessions",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [{ "expr": "decoymesh_causal_sessions", "legendFormat": "sessions", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "title": "Verified Canary Replays (Total)",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [{ "expr": "sum(decoymesh_canary_replays_total)", "legendFormat": "replays", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "title": "Decoy Hits vs Verified Replays",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "expr": "sum by (lure) (rate(decoymesh_hits_total[5m]))", "legendFormat": "hit {{lure}}", "refId": "A" },
+        { "expr": "sum by (lure) (rate(decoymesh_canary_replays_total[5m]))", "legendFormat": "replay {{lure}}", "refId": "B" },
+        { "expr": "sum by (lure) (rate(decoymesh_canary_expired_total[5m]))", "legendFormat": "expired {{lure}}", "refId": "C" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Labyrinth Bytes/min vs 8 MiB/min Budget",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "expr": "rate(decoymesh_labyrinth_bytes_total[1m]) * 60", "legendFormat": "bytes/min", "refId": "A" },
+        { "expr": "vector(8388608)", "legendFormat": "8 MiB/min cap", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] }
+    },
+    {
+      "id": 7,
+      "title": "Labyrinth Pages & Budget Exhausted",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "expr": "rate(decoymesh_labyrinth_pages_total[5m])", "legendFormat": "pages/s", "refId": "A" },
+        { "expr": "rate(decoymesh_labyrinth_budget_exhausted_total[5m])", "legendFormat": "budget_exhausted/s", "refId": "B" }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Webhook Delivery & Drops by Reason",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 12 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "expr": "rate(decoymesh_alerts_sent_total[5m])", "legendFormat": "sent", "refId": "A" },
+        { "expr": "rate(decoymesh_alerts_failed_total[5m])", "legendFormat": "failed", "refId": "B" },
+        { "expr": "rate(decoymesh_alerts_dropped_total[5m])", "legendFormat": "dropped_total", "refId": "C" },
+        { "expr": "sum by (reason) (rate(decoymesh_alerts_dropped_by_reason_total[5m]))", "legendFormat": "drop:{{reason}}", "refId": "D" }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "/internal/decide Verdicts & /internal/verify-token",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "expr": "sum by (verdict) (rate(decoymesh_decide_verdicts_total[5m]))", "legendFormat": "verdict:{{verdict}}", "refId": "A" },
+        { "expr": "sum by (result) (rate(decoymesh_verify_token_hits_total[5m]))", "legendFormat": "verify:{{result}}", "refId": "B" }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Bounded Replay Micro-Tarpit",
+      "type": "timeseries",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 19 },
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "targets": [
+        { "expr": "rate(decoymesh_tarpit_delayed_total[5m])", "legendFormat": "delayed/s", "refId": "A" },
+        { "expr": "rate(decoymesh_tarpit_bypassed_total[5m])", "legendFormat": "bypassed/s", "refId": "B" }
+      ]
+    }
+  ],
+  "refresh": "30s",
+  "schemaVersion": 39,
+  "tags": ["decoymesh", "security", "deception", "prometheus"],
+  "templating": {
+    "list": [
+      {
+        "name": "DS_PROMETHEUS",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0
+      }
+    ]
+  },
+  "time": { "from": "now-1h", "to": "now" },
+  "title": "Ukemi - DecoyMesh Overview",
+  "uid": "ukemi-decoymesh-overview",
+  "version": 1
+}
