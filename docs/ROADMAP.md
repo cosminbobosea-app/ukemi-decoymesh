@@ -2,7 +2,7 @@
 
 > **Status:** Conditional backlog — **not a committed schedule.**
 >
-> **Ukemi - DecoyMesh `v2.1.0`** already delivers the complete zero-dependency Go sidecar core, verified `canary-v2` HMAC tripwire, polymorphic/causal labyrinth, internal decision engine, signed webhooks, multi-proxy templates, Kubernetes sidecar manifest, and `morluto/rea` + Ghidra offline bridge.
+> **Ukemi - DecoyMesh `v2.2.0`** delivers the zero-dependency Go sidecar core, `-init`/`-check`/`-rotate` onboarding CLI, verified `canary-v2` HMAC tripwire, polymorphic/causal labyrinth (with opt-in `crypto/rand` non-deterministic generator), internal decision engine (IPv6 `/64` bucketing + `BREACH_ACTIVE` hysteresis), signed webhooks & bounded relays, Grafana dashboard JSON (#5), benign decoy archive generator, `-shadow` log analyzer, Go native fuzz suite, multi-proxy templates, Kubernetes sidecar manifest, and `morluto/rea` + Ghidra offline bridge.
 >
 > Every item below represents **remaining technical work, hardening, ecosystem expansion, or research**. It will be built **only if validated by real community interest, operator deployment needs, contributor PRs, or direct demand for the maintainer's engineering experience** (see [Demand Gates](#community-demand-gates)).
 
