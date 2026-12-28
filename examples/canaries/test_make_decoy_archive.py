@@ -45,7 +45,10 @@ class TestMakeDecoyArchive(unittest.TestCase):
             with zipfile.ZipFile(out, "r") as zf:
                 names = zf.namelist()
                 self.assertEqual(sorted(names), ["backup/.env", "backup/.kubeconfig", "backup/dump.sql"])
-                self.assertIn("sk_live_FROMMINT999", zf.read("backup/dump.sql").decode("utf-8"))
+                sql = zf.read("backup/dump.sql").decode("utf-8")
+                self.assertIn("sk_live_FROMMINT999", sql)
+                self.assertIn("CREATE TABLE IF NOT EXISTS users", sql)
+                self.assertIn("svc_ci@internal.example", sql)
 
     def test_rejects_control_chars_and_quotes(self):
         with tempfile.TemporaryDirectory() as tmp:

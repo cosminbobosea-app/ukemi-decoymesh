@@ -192,3 +192,20 @@ func TestBreachActiveHysteresisAndDefaultEnv(t *testing.T) {
 		t.Fatalf("expected realistic >= 15-line default /.env lure with SERVICE_TOKEN, got:\n%s", envBody)
 	}
 }
+
+func TestIPv6Slash64Bucketing(t *testing.T) {
+	base := time.Now().UTC()
+	d := newDecisionEngine(&PolicyConfig{TaintedTTLMinutes: 15}, nil, nil)
+	for i := 1; i <= 50; i++ {
+		d.recordReplay(fmt.Sprintf("2001:db8:abcd:0001::%x", i), "env", false, base)
+	}
+	if d.taintedLRU.Len() != 1 {
+		t.Fatalf("expected 50 IPv6 addresses in same /64 to occupy 1 bucket, got %d", d.taintedLRU.Len())
+	}
+	if r := d.evaluate(decideRequest{IP: "2001:db8:abcd:1::ffff", Path: "/api/x"}, base); r.Verdict != "DENY" {
+		t.Fatalf("expected sibling IPv6 in same /64 to be DENY, got %+v", r)
+	}
+	if r := d.evaluate(decideRequest{IP: "2001:db8:abcd:2::1", Path: "/api/x"}, base); r.Verdict != "ALLOW" {
+		t.Fatalf("expected different /64 IPv6 to be ALLOW, got %+v", r)
+	}
+}

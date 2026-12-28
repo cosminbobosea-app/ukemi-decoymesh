@@ -25,6 +25,7 @@ type LabyrinthConfig struct {
 	HideBreadcrumbs   bool     `json:"hide_breadcrumbs,omitempty"`
 	ReplayDelayMS     int      `json:"replay_delay_ms,omitempty"`
 	StatefulCausality bool     `json:"stateful_causality,omitempty"`
+	Polymorphic       bool     `json:"polymorphic,omitempty"`
 }
 
 type labyrinthVocab struct {
@@ -39,6 +40,7 @@ type labyrinthVocab struct {
 	schemaStyle     string
 	breadcrumbs     bool
 	hideBreadcrumbs bool
+	polymorphic     bool
 }
 
 // Validate enforces fail-fast bounds and strict character allowlists.
@@ -190,6 +192,7 @@ func resolveLabyrinthVocab(cfg *LabyrinthConfig) labyrinthVocab {
 	}
 	v.breadcrumbs = cfg.Breadcrumbs
 	v.hideBreadcrumbs = cfg.HideBreadcrumbs
+	v.polymorphic = cfg.Polymorphic
 	return v
 }
 

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -197,34 +198,35 @@ type verifyTokenRequest struct {
 	Path  string `json:"path"`
 }
 
-type decideRequest struct {
-	IP      string            `json:"ip"`
-	Method  string            `json:"method"`
-	Path    string            `json:"path"`
-	Headers map[string]string `json:"headers"`
-}
-
-type decideResponse struct {
-	Verdict string `json:"verdict"`
-	Reason  string `json:"reason"`
-	Source  string `json:"source,omitempty"`
-	Audit   string `json:"audit,omitempty"`
-}
-
 type resetBreachRequest struct {
 	Source string `json:"source"`
 	All    bool   `json:"all"`
 }
 
+func taintedKey(rawIP string) string {
+	s := strings.TrimSpace(rawIP)
+	addr, err := netip.ParseAddr(s)
+	if err != nil {
+		return s
+	}
+	if addr.Is4() || addr.Is4In6() {
+		return addr.Unmap().String()
+	}
+	if p, err := addr.Prefix(64); err == nil {
+		return p.Masked().String()
+	}
+	return addr.String()
+}
+
 func recordReplayLocked(d *decisionEngine, ip, source string, isSeeded bool, ttl time.Duration, now time.Time) (opened, extended bool) {
 	if ip = strings.TrimSpace(ip); ip != "" && !d.isIgnored(ip) {
-		exp := now.Add(d.policy.taintedTTL())
-		if el, ok := d.tainted[ip]; ok {
+		key, exp := taintedKey(ip), now.Add(d.policy.taintedTTL())
+		if el, ok := d.tainted[key]; ok {
 			el.Value.(*taintedEntry).expires = exp
 			d.taintedLRU.MoveToFront(el)
 		} else {
 			evictTaintedSlotLocked(d, now)
-			d.tainted[ip] = d.taintedLRU.PushFront(&taintedEntry{ip: ip, expires: exp})
+			d.tainted[key] = d.taintedLRU.PushFront(&taintedEntry{ip: key, expires: exp})
 		}
 	}
 	if isSeeded && source != "" {

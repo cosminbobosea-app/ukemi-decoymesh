@@ -39,6 +39,17 @@ def build_decoy_files(token: str, internal_url: str, source: str, host: str) -> 
         ");",
         f"INSERT INTO api_tokens (id, label, token) VALUES (1, '{source}', '{token}');",
         "",
+        "CREATE TABLE IF NOT EXISTS users (",
+        "  id INTEGER PRIMARY KEY,",
+        "  username TEXT NOT NULL,",
+        "  email TEXT NOT NULL,",
+        "  role TEXT NOT NULL,",
+        "  service_password TEXT NOT NULL",
+        ");",
+        f"INSERT INTO users (id, username, email, role, service_password) VALUES (1, 'svc_ci', 'svc_ci@internal.example', 'deployer', '{token}');",
+        f"INSERT INTO users (id, username, email, role, service_password) VALUES (2, 'billing_sync', 'billing_sync@internal.example', 'billing_admin', '{token}');",
+        f"INSERT INTO users (id, username, email, role, service_password) VALUES (3, 'audit_readonly', 'audit_readonly@internal.example', 'auditor', '{token}');",
+        "",
     ])
     kube_body = "\n".join([
         "apiVersion: v1",

@@ -23,6 +23,17 @@ type taintedEntry struct {
 	expires time.Time
 }
 
+type decideRequest struct {
+	IP, Method, Path string
+	Headers          map[string]string `json:"headers"`
+}
+type decideResponse struct {
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason"`
+	Source  string `json:"source,omitempty"`
+	Audit   string `json:"audit,omitempty"`
+}
+
 type decisionEngine struct {
 	mu          sync.Mutex
 	policy      *PolicyConfig
@@ -138,7 +149,8 @@ func (d *decisionEngine) evaluate(req decideRequest, now time.Time) decideRespon
 	defer d.mu.Unlock()
 	rule := d.policy.matchRoute(req.Path)
 	if ip := strings.TrimSpace(req.IP); ip != "" && !d.isIgnored(ip) {
-		if el, ok := d.tainted[ip]; ok {
+		key := taintedKey(ip)
+		if el, ok := d.tainted[key]; ok {
 			if now.Before(el.Value.(*taintedEntry).expires) {
 				if rule != nil && rule.TaintedAction == "deceive" {
 					return decideResponse{Verdict: "DECEIVE", Reason: "tainted_actor"}
@@ -146,7 +158,7 @@ func (d *decisionEngine) evaluate(req decideRequest, now time.Time) decideRespon
 				return decideResponse{Verdict: "DENY", Reason: "tainted_actor"}
 			}
 			d.taintedLRU.Remove(el)
-			delete(d.tainted, ip)
+			delete(d.tainted, key)
 		}
 	}
 	if rule != nil && len(rule.BoundSources) > 0 {

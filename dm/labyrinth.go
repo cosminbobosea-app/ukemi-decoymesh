@@ -196,11 +196,16 @@ func (l *labyrinth) respond(prefix, path, canaryID string, q url.Values, now tim
 	if !ok {
 		return devnullBody
 	}
-	// Vary target size deterministically across [10 KiB, 24 KiB], well inside [8 KiB, 32 KiB].
-	target := (10 << 10) + int(binary.BigEndian.Uint16(seed[1:3]))%(14<<10)
-	node := fmt.Sprintf("%s-%s", l.vocab.nodePrefix, hex.EncodeToString(seed[3:7]))
-	items := buildItems(seed, depth, target, l.vocab)
-	out, ok := marshalLabyrinthShape(l.schemaKey, l.vocab, path, node, depth, cap, seed, links, items)
+	var out []byte
+	if l.vocab.polymorphic {
+		out, ok = marshalPolymorphicPage(l.vocab, path, depth, links)
+	} else {
+		// Vary target size deterministically across [10 KiB, 24 KiB], well inside [8 KiB, 32 KiB].
+		target := (10 << 10) + int(binary.BigEndian.Uint16(seed[1:3]))%(14<<10)
+		node := fmt.Sprintf("%s-%s", l.vocab.nodePrefix, hex.EncodeToString(seed[3:7]))
+		items := buildItems(seed, depth, target, l.vocab)
+		out, ok = marshalLabyrinthShape(l.schemaKey, l.vocab, path, node, depth, cap, seed, links, items)
+	}
 	if !ok {
 		return devnullBody
 	}
