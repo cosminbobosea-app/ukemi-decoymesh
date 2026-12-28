@@ -154,12 +154,11 @@ func (s server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func main() {
-	genNginx := flag.Bool("nginx", false, "print the Nginx template and exit")
-	genCaddy := flag.Bool("caddy", false, "print the Caddyfile template and exit")
-	genTraefik := flag.Bool("traefik", false, "print the Traefik v3 dynamic YAML template and exit")
-	shadow := flag.Bool("shadow", false, "with -nginx, -caddy, or -traefik: observation mode")
-	mintSrc := flag.String("mint", "", "mint an out-of-band seeded canary token for <source> and exit")
-	mintHost := flag.String("host", "localhost", "with -mint: target hostname for internal_url")
+	genNginx, genCaddy := flag.Bool("nginx", false, "print the Nginx template and exit"), flag.Bool("caddy", false, "print the Caddyfile template and exit")
+	genTraefik, shadow := flag.Bool("traefik", false, "print the Traefik v3 dynamic YAML template and exit"), flag.Bool("shadow", false, "with -nginx, -caddy, or -traefik: observation mode")
+	mintSrc, mintHost := flag.String("mint", "", "mint an out-of-band seeded canary token for <source> and exit"), flag.String("host", "localhost", "with -mint: target hostname for internal_url")
+	initDir, rotate := flag.String("init", "", "generate starter .env, lures.json, policies.json, and shadow proxy config in <dir>"), flag.String("rotate", "", "print 3-step rotation plan for decoy, edge, control, webhook, or all")
+	checkCfg, force, envFile := flag.Bool("check", false, "validate environment and config files without binding a port"), flag.Bool("force", false, "with -init: overwrite existing files"), flag.String("env-file", "", "with -rotate: read current secrets from env file")
 	showVer, health := flag.Bool("version", false, "print version and exit"), flag.Bool("healthcheck", false, "probe local /healthz endpoint and exit")
 	flag.Parse()
 	if handleMetaFlags(*showVer, *health) {
@@ -168,6 +167,12 @@ func main() {
 	proxyMode, err := selectProxyMode(*genNginx, *genCaddy, *genTraefik)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if handled, err := maybeRunOpsCLI(opsFlags{*initDir, *rotate, *checkCfg, *force, *envFile, proxyMode, *mintSrc}, os.Stdout); handled {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	if err := validateCLIModes(proxyMode, *mintSrc); err != nil {
 		log.Fatal(err)
@@ -207,10 +212,7 @@ func main() {
 	if err := validatePrevSecret("EDGE_KEY_PREVIOUS", edge, prevEdge); err != nil {
 		log.Fatal(err)
 	}
-	addr := os.Getenv("LISTEN_ADDR")
-	if addr == "" {
-		addr = "127.0.0.1:8080"
-	}
+	addr := envOr(os.Getenv("LISTEN_ADDR"), "127.0.0.1:8080")
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	cl := compileLures(cfg)
 	m, metricsSrv, metricsLn, err := initMetricsServer(cl, version)
