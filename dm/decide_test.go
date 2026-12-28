@@ -169,3 +169,26 @@ func TestTaintedLRUCapAndTTLExpiry(t *testing.T) {
 		t.Fatalf("expected expired IP to be ALLOW, got %+v", r)
 	}
 }
+
+func TestBreachActiveHysteresisAndDefaultEnv(t *testing.T) {
+	base := time.Now().UTC()
+	pol := &PolicyConfig{BreachTTLMinutes: 30}
+	d := newDecisionEngine(pol, nil, nil)
+	d.recordReplay("203.0.113.10", "prod-db-canary", true, base)
+	exp1 := d.breaches["prod-db-canary"]
+	// Within the first half of TTL (remaining > 15m): must NOT extend.
+	d.recordReplay("203.0.113.11", "prod-db-canary", true, base.Add(10*time.Minute))
+	if !d.breaches["prod-db-canary"].Equal(exp1) {
+		t.Fatalf("expected hysteresis to hold expiry %v, got %v", exp1, d.breaches["prod-db-canary"])
+	}
+	// Past half-TTL (remaining < 15m): must extend to base+20m+30m.
+	d.recordReplay("203.0.113.12", "prod-db-canary", true, base.Add(20*time.Minute))
+	wantExp2 := base.Add(50 * time.Minute)
+	if !d.breaches["prod-db-canary"].Equal(wantExp2) {
+		t.Fatalf("expected extended expiry %v, got %v", wantExp2, d.breaches["prod-db-canary"])
+	}
+	envBody := DefaultLuresConfig().Lures[0].RenderBody("TOK")
+	if len(strings.Split(envBody, "\n")) < 15 || !strings.Contains(envBody, "SERVICE_TOKEN=TOK") {
+		t.Fatalf("expected realistic >= 15-line default /.env lure with SERVICE_TOKEN, got:\n%s", envBody)
+	}
+}

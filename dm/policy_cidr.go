@@ -215,3 +215,27 @@ type resetBreachRequest struct {
 	Source string `json:"source"`
 	All    bool   `json:"all"`
 }
+
+func recordReplayLocked(d *decisionEngine, ip, source string, isSeeded bool, ttl time.Duration, now time.Time) (opened, extended bool) {
+	if ip = strings.TrimSpace(ip); ip != "" && !d.isIgnored(ip) {
+		exp := now.Add(d.policy.taintedTTL())
+		if el, ok := d.tainted[ip]; ok {
+			el.Value.(*taintedEntry).expires = exp
+			d.taintedLRU.MoveToFront(el)
+		} else {
+			evictTaintedSlotLocked(d, now)
+			d.tainted[ip] = d.taintedLRU.PushFront(&taintedEntry{ip: ip, expires: exp})
+		}
+	}
+	if isSeeded && source != "" {
+		d.pruneBreachesLocked(now)
+		if curExp, exists := d.breaches[source]; exists {
+			if curExp.Sub(now) < ttl/2 {
+				d.breaches[source], extended = now.Add(ttl), true
+			}
+		} else if len(d.breaches) < maxActiveBreaches {
+			d.breaches[source], opened = now.Add(ttl), true
+		}
+	}
+	return opened, extended
+}

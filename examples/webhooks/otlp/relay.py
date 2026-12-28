@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -170,6 +171,30 @@ def make_handler(endpoint: str, secret: bytes) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer capped at 32 concurrent active requests."""
+
+    def __init__(self, server_address, handler_cls, max_active=32):
+        super().__init__(server_address, handler_cls)
+        self._slots = threading.BoundedSemaphore(max_active)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 if __name__ == "__main__":
     try:
         ep = validate_endpoint(os.environ.get("OTLP_ENDPOINT", ""))
@@ -179,4 +204,6 @@ if __name__ == "__main__":
             raise ValueError(f"invalid RELAY_PORT: {port}")
     except ValueError as exc:
         sys.exit(str(exc))
-    ThreadingHTTPServer(("127.0.0.1", port), make_handler(ep, sec)).serve_forever()
+    if not sec:
+        print("WARNING: WEBHOOK_SIGNING_SECRET is unset; accepting unsigned webhooks (loopback only recommended)", file=sys.stderr, flush=True)
+    BoundedThreadingHTTPServer(("127.0.0.1", port), make_handler(ep, sec)).serve_forever()

@@ -243,6 +243,30 @@ def make_handler(secret: bytes, slack_url: str, discord_url: str, wazuh_log_path
     return RelayHandler
 
 
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer capped at 32 concurrent active requests."""
+
+    def __init__(self, server_address, handler_cls, max_active: int = 32):
+        super().__init__(server_address, handler_cls)
+        self._slots = threading.BoundedSemaphore(max_active)
+
+    def process_request(self, request, client_address) -> None:
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
+
+
 def main() -> None:
     try:
         secret = load_optional_signing_secret()
@@ -253,7 +277,9 @@ def main() -> None:
     except ValueError as exc:
         print(f"relay startup error: {exc}", file=sys.stderr, flush=True)
         sys.exit(1)
-    server = ThreadingHTTPServer((host, port), make_handler(secret, slack_url, discord_url, wazuh_log_path))
+    if not secret:
+        print("WARNING: WEBHOOK_SIGNING_SECRET is unset; accepting unsigned webhooks (loopback only recommended)", file=sys.stderr, flush=True)
+    server = BoundedThreadingHTTPServer((host, port), make_handler(secret, slack_url, discord_url, wazuh_log_path))
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -101,7 +101,7 @@ func TestRenderNginxConfCustomDedupSortAndModes(t *testing.T) {
 		"limit_req_zone $binary_remote_addr zone=decoy:10m rate=5r/s;",
 		"limit_req zone=decoy burst=20 nodelay;",
 		"limit_req_status 429;",
-		"client_max_body_size 4k;",
+		"client_max_body_size 64k;",
 		"proxy_intercept_errors on;",
 		"error_page 429 = @devnull;",
 		"error_page 502 503 504 = @app;",

@@ -89,24 +89,14 @@ func (d *decisionEngine) recordReplay(ip, source string, isSeeded bool, now time
 	if d == nil {
 		return
 	}
+	ttl := d.policy.breachTTL()
 	d.mu.Lock()
-	defer d.mu.Unlock()
-	if ip = strings.TrimSpace(ip); ip != "" && !d.isIgnored(ip) {
-		exp := now.Add(d.policy.taintedTTL())
-		if el, ok := d.tainted[ip]; ok {
-			el.Value.(*taintedEntry).expires = exp
-			d.taintedLRU.MoveToFront(el)
-		} else {
-			evictTaintedSlotLocked(d, now)
-			d.tainted[ip] = d.taintedLRU.PushFront(&taintedEntry{ip: ip, expires: exp})
-		}
-	}
-	// Golden Rule 1: only out-of-band seeded_sources may activate BREACH_ACTIVE.
-	if isSeeded && source != "" {
-		d.pruneBreachesLocked(now)
-		if _, exists := d.breaches[source]; exists || len(d.breaches) < maxActiveBreaches {
-			d.breaches[source] = now.Add(d.policy.breachTTL())
-		}
+	opened, extended := recordReplayLocked(d, ip, source, isSeeded, ttl, now)
+	d.mu.Unlock()
+	if opened {
+		slog.Warn("breach_active_opened", "source", source, "ttl_minutes", int(ttl.Minutes()))
+	} else if extended {
+		slog.Info("breach_active_extended", "source", source, "ttl_minutes", int(ttl.Minutes()))
 	}
 }
 

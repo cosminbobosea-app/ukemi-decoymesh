@@ -202,7 +202,7 @@ func DefaultLuresConfig() *LuresConfig {
 		Version:  1,
 		Defaults: LureDefaults{ContentType: "text/plain", CanaryTTLHours: 720, LabyrinthDepthCap: 20},
 		Lures: []LureDef{
-			{ID: "env", Path: "/.env", Method: "GET", Status: 200, ContentType: "text/plain", Canary: CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"}, BodyLines: []string{"INTERNAL_API={{PREFIX}}/v1", "SERVICE_TOKEN={{CANARY_TOKEN}}"}},
+			{ID: "env", Path: "/.env", Method: "GET", Status: 200, ContentType: "text/plain", Canary: CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"}, BodyLines: []string{"APP_ENV=production", "APP_NAME=core-api", "PORT=8080", "LOG_LEVEL=info", "DB_HOST=db-primary.internal", "DB_PORT=5432", "DB_NAME=app_prod", "DB_SSLMODE=require", "REDIS_HOST=redis.internal", "REDIS_PORT=6379", "CACHE_DRIVER=redis", "SESSION_LIFETIME=120", "SMTP_HOST=smtp.internal", "SMTP_PORT=587", "QUEUE_CONNECTION=redis", "INTERNAL_API={{PREFIX}}/v1", "SERVICE_TOKEN={{CANARY_TOKEN}}", "FEATURE_AUDIT_LOG=true"}},
 			{ID: "git-config", Path: "/.git/config", Method: "GET", Status: 200, ContentType: "text/plain", Canary: CanaryConfig{Inject: true, Placeholder: "{{CANARY_TOKEN}}"}, BodyLines: []string{"[core]", "\tbare = false", "[http]", "\textraHeader = Authorization: Bearer {{CANARY_TOKEN}}", "[remote \"origin\"]", "\turl = https://{{HOST}}{{PREFIX}}/repo.git"}},
 		},
 	}

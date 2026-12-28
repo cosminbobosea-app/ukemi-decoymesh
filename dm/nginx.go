@@ -42,7 +42,7 @@ func nginxLocationBodyWithZone(shadow, intercept bool, zone string) string {
 	if intercept {
 		ic = "        proxy_intercept_errors on;\n"
 	}
-	return fmt.Sprintf("        limit_req zone=%s burst=20 nodelay;\n        limit_req_status 429;\n        client_max_body_size 4k;\n", zone) + ic +
+	return fmt.Sprintf("        limit_req zone=%s burst=20 nodelay;\n        limit_req_status 429;\n        client_max_body_size 64k;\n", zone) + ic +
 		"        error_page 429 = @devnull;   # excess decoy traffic: static Nginx response\n        error_page 502 503 504 = @app;   # sidecar down: fall back to app\n" +
 		"        proxy_pass http://decoy;\n        proxy_set_header Host $host;\n        proxy_set_header Cookie \"\";\n        proxy_set_header X-Real-IP $remote_addr;\n" +
 		"        proxy_set_header X-Edge-Key \"${EDGE_KEY}\";\n        proxy_connect_timeout 1s;\n        proxy_read_timeout 5s;\n    }\n"
