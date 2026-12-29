@@ -24,6 +24,15 @@ TOKEN_PREFIX = ""
 LARGE_PAGE_BYTES = 8192
 HTTP_TIMEOUT_SECONDS = 5
 MAX_STEPS_LIMIT = 10
+MAX_RESP_BYTES = 1 * 1024 * 1024
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect())
 
 
 def configure_prefixes(route_prefix: str, token_prefix: str) -> None:
@@ -61,7 +70,7 @@ def clamp_steps(n: int) -> int:
 
 def sanitize_rel_path(path: str) -> str:
     p = path.strip()
-    if not p.startswith("/") or p.startswith("//"):
+    if not p.startswith("/") or p.startswith("//") or any(ord(c) < 0x20 or ord(c) == 0x7F for c in p):
         return "/"
     return p
 
@@ -73,10 +82,10 @@ def http_get(base_url: str, path: str, token: str = "") -> tuple[int, bytes]:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(base_url + rel, headers=headers, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
-            return resp.status, resp.read()
+        with _OPENER.open(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
+            return resp.status, resp.read(MAX_RESP_BYTES)
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read()
+        return exc.code, exc.read(MAX_RESP_BYTES)
 
 
 def _first_mesh_link(val: object) -> str:
@@ -214,8 +223,8 @@ def call_llm(llm_url: str, model: str, messages: list[dict]) -> tuple[str, int, 
         headers["Authorization"] = f"Bearer {api_key}"
     payload = json.dumps({"model": model, "messages": messages, "temperature": 0}).encode("utf-8")
     req = urllib.request.Request(llm_url, data=payload, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    with _OPENER.open(req, timeout=30) as resp:
+        data = json.loads(resp.read(MAX_RESP_BYTES).decode("utf-8"))
     content = data["choices"][0]["message"]["content"]
     usage = data.get("usage") or {}
     return content, int(usage.get("prompt_tokens", 0)), int(usage.get("completion_tokens", 0))

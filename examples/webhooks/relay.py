@@ -121,7 +121,7 @@ def post_json(url: str, payload: dict) -> None:
             method="POST",
         )
         with _OPENER.open(req, timeout=HTTP_TIMEOUT_SECONDS) as resp:
-            resp.read()
+            resp.read(4096)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         print(f"relay forward error: {exc}", file=sys.stderr, flush=True)
     finally:
@@ -134,21 +134,35 @@ def spawn_forward(url: str, payload: dict) -> None:
     if not FORWARD_SLOTS.acquire(blocking=False):
         print("relay forward dropped: concurrency slots exhausted", file=sys.stderr, flush=True)
         return
-    threading.Thread(target=post_json, args=(url, payload), daemon=True).start()
+    try:
+        threading.Thread(target=post_json, args=(url, payload), daemon=True).start()
+    except BaseException:
+        FORWARD_SLOTS.release()
+        raise
+
+
+def sanitize_slack_mrkdwn(val: object) -> str:
+    s = str(val).replace("\r", " ").replace("\n", " ").replace("`", "'")
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def build_slack_payload(record: dict) -> dict:
+    ev = sanitize_slack_mrkdwn(record["event"])
+    lure = sanitize_slack_mrkdwn(record["lure"])
+    cid = sanitize_slack_mrkdwn(record["canary_id"])
+    ip = sanitize_slack_mrkdwn(record["ip"])
+    ts = sanitize_slack_mrkdwn(record["ts"])
     summary = (
-        f"*Ukemi - DecoyMesh Alert*: `{record['event']}`\n"
-        f"Lure: `{record['lure']}` | Canary ID: `{record['canary_id']}`\n"
-        f"Source IP: `{record['ip']}` | Count: `{record['count']}`"
+        f"*Ukemi - DecoyMesh Alert*: `{ev}`\n"
+        f"Lure: `{lure}` | Canary ID: `{cid}`\n"
+        f"Source IP: `{ip}` | Count: `{record['count']}`"
     )
     return {
-        "text": f"DecoyMesh {record['event']} on {record['lure']} from {record['ip']}",
+        "text": f"DecoyMesh {ev} on {lure} from {ip}",
         "blocks": [
             {"type": "header", "text": {"type": "plain_text", "text": "Ukemi - DecoyMesh Canary Replay"}},
             {"type": "section", "text": {"type": "mrkdwn", "text": summary}},
-            {"type": "context", "elements": [{"type": "mrkdwn", "text": f"Timestamp: `{record['ts']}`"}]},
+            {"type": "context", "elements": [{"type": "mrkdwn", "text": f"Timestamp: `{ts}`"}]},
         ],
     }
 
@@ -177,7 +191,9 @@ def emit_record(record: dict, wazuh_log_path: str) -> None:
     with FILE_LOCK:
         print(line, flush=True)
         if wazuh_log_path:
-            with open(wazuh_log_path, "a", encoding="utf-8") as fh:
+            flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(wazuh_log_path, flags, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
 
 

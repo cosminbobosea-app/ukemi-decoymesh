@@ -136,8 +136,8 @@ docker pull ghcr.io/cosminbobosea-app/ukemi-decoymesh:latest
 Static cross-compiled binaries (`linux`/`darwin`, `amd64`/`arm64`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/cosminbobosea-app/ukemi-decoymesh/releases). Verify SLSA build provenance for release binaries and container images with the GitHub CLI:
 
 ```bash
-gh attestation verify dm_v2.2.0_linux_amd64 --owner cosminbobosea-app
-gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v2.2.0 --owner cosminbobosea-app
+gh attestation verify dm_v2.2.2_linux_amd64 --owner cosminbobosea-app
+gh attestation verify oci://ghcr.io/cosminbobosea-app/ukemi-decoymesh:v2.2.2 --owner cosminbobosea-app
 ```
 
 Useful runtime flags (`-version`, `-healthcheck`, `-init`, `-check`, and `-rotate` run without starting a listener; `-mint` requires `DECOY_SECRET` and optional `LURES_CONFIG`, without requiring `EDGE_KEY`):

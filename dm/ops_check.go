@@ -8,6 +8,16 @@ import (
 	"strings"
 )
 
+type opsFlags struct {
+	initDir   string
+	rotate    string
+	check     bool
+	force     bool
+	envFile   string
+	proxyMode string
+	mintSrc   string
+}
+
 func envOr(k, fallback string) string {
 	if v := strings.TrimSpace(k); v != "" {
 		return v

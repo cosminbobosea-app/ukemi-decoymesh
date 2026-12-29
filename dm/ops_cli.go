@@ -13,16 +13,6 @@ import (
 	"strings"
 )
 
-type opsFlags struct {
-	initDir   string
-	rotate    string
-	check     bool
-	force     bool
-	envFile   string
-	proxyMode string
-	mintSrc   string
-}
-
 func randomHex(bytesLen int) (string, error) {
 	buf := make([]byte, bytesLen)
 	if _, err := rand.Read(buf); err != nil {
@@ -161,6 +151,9 @@ func readEnvMap(path string) (map[string]string, error) {
 	if path == "" {
 		return out, nil
 	}
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("env file %s is a symlink; refusing to read", path)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open env file: %w", err)
@@ -177,7 +170,11 @@ func readEnvMap(path string) (map[string]string, error) {
 		if !ok {
 			continue
 		}
-		out[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
+		v = strings.TrimSpace(v)
+		if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
+			v = v[1 : len(v)-1]
+		}
+		out[strings.TrimSpace(k)] = v
 	}
 	return out, sc.Err()
 }

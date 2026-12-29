@@ -334,6 +334,8 @@ def build_lures(
 
 def write_json(path_str: str, data: dict) -> None:
     target = Path(path_str)
+    if target.is_symlink():
+        raise ValueError(f"refusing to overwrite symlink {path_str!r}")
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("w", encoding="utf-8") as fh:
         json.dump(data, fh, indent=2)
@@ -368,8 +370,11 @@ def main(argv: list[str] | None = None) -> int:
         route_prefix = validate_route_prefix(args.route_prefix)
         token_prefix = validate_token_prefix(args.token_prefix)
         bind_sources = validate_seeded_sources(args.bind_sources or ["prod-db-canary"])
-        raw_text = Path(args.input).read_text(encoding="utf-8")
-        evidence = json.loads(raw_text)
+        with Path(args.input).open("rb") as fh:
+            raw_bytes = fh.read(16 * 1024 * 1024 + 1)
+        if len(raw_bytes) > 16 * 1024 * 1024:
+            raise ValueError("evidence JSON exceeds maximum 16 MiB")
+        evidence = json.loads(raw_bytes.decode("utf-8"))
         if not isinstance(evidence, dict):
             raise ValueError("evidence JSON root must be an object")
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:

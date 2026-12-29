@@ -29,6 +29,7 @@ func initMetricsServer(cl compiledLures, ver string) (*metrics, *http.Server, ne
 func escapePromLabel(s string) string {
 	s = strings.ReplaceAll(s, `\`, `\\`)
 	s = strings.ReplaceAll(s, `"`, `\"`)
+	s = strings.ReplaceAll(s, "\r", "")
 	return strings.ReplaceAll(s, "\n", `\n`)
 }
 
