@@ -24,8 +24,10 @@ type taintedEntry struct {
 }
 
 type decideRequest struct {
-	IP, Method, Path string
-	Headers          map[string]string `json:"headers"`
+	IP      string            `json:"ip"`
+	Method  string            `json:"method"`
+	Path    string            `json:"path"`
+	Headers map[string]string `json:"headers"`
 }
 type decideResponse struct {
 	Verdict string `json:"verdict"`

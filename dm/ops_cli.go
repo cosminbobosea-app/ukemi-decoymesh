@@ -92,13 +92,6 @@ func runInitCLI(w io.Writer, dir, proxyMode string, force bool) error {
 	policiesPath := filepath.Join(dir, "policies.json")
 	proxyPath := filepath.Join(dir, proxyFile)
 	targets := []string{envPath, luresPath, policiesPath, proxyPath}
-	if !force {
-		for _, p := range targets {
-			if _, err := os.Stat(p); err == nil {
-				return fmt.Errorf("%s already exists (pass -force to overwrite)", p)
-			}
-		}
-	}
 	secrets := make([]string, 4)
 	for i := range secrets {
 		s, err := randomHex(32)
@@ -151,8 +144,8 @@ func runInitCLI(w io.Writer, dir, proxyMode string, force bool) error {
 		{proxyPath, []byte(proxyOut)},
 	}
 	for _, f := range files {
-		if err := os.WriteFile(f.path, f.data, 0o600); err != nil {
-			return fmt.Errorf("write %s: %w", f.path, err)
+		if err := writeSecureFile(f.path, f.data, force); err != nil {
+			return err
 		}
 	}
 	fmt.Fprintf(w, "Initialized Ukemi - DecoyMesh bundle in %s (chmod 600):\n", dir)
@@ -229,11 +222,14 @@ func runRotateCLI(w io.Writer, target, envFile string) error {
 			return err
 		}
 		cur := getVal(it.name)
+		if hasControlBytes(cur) {
+			return fmt.Errorf("%s contains control characters; refusing to emit shell export", it.name)
+		}
 		if it.prev != "" && cur != "" {
-			fmt.Fprintf(w, "export %s=%q\n", it.prev, cur)
+			fmt.Fprintf(w, "export %s=%s\n", it.prev, shellQuote(cur))
 			unsets = append(unsets, it.prev)
 		}
-		fmt.Fprintf(w, "export %s=%q\n", it.name, fresh)
+		fmt.Fprintf(w, "export %s=%s\n", it.name, shellQuote(fresh))
 		if it.name == "DECOY_SECRET" && len(cur) >= 32 {
 			ps := (keyring{secret: []byte(fresh), prevSecret: []byte(cur)}).prefixes()
 			fmt.Fprintf(w, "# Dual decoy prefixes during overlap: active=%s previous=%s\n", ps[0], ps[1])

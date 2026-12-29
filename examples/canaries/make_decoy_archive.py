@@ -10,10 +10,17 @@ no macros, no exploits, zero network I/O, Python 3 stdlib only.
 import argparse
 import io
 import json
+import re
 import sys
 import tarfile
 import time
 import zipfile
+
+MAX_MINT_JSON_BYTES = 16 * 1024
+SOURCE_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+TOKEN_RE = re.compile(r"^[a-zA-Z0-9_-]{8,128}$")
+HOST_RE = re.compile(r"^[a-zA-Z0-9.\[\]:-]{1,253}$")
+URL_RE = re.compile(r"^https?://[a-zA-Z0-9.\[\]:/_-]{1,256}$")
 
 
 def build_decoy_files(token: str, internal_url: str, source: str, host: str) -> dict[str, bytes]:
@@ -98,11 +105,13 @@ def write_zip(out_path: str, files: dict[str, bytes]) -> None:
 
 def load_mint_json(path: str) -> tuple[str, str, str]:
     if path == "-":
-        raw = sys.stdin.read()
+        raw_bytes = sys.stdin.buffer.read(MAX_MINT_JSON_BYTES + 1)
     else:
-        with open(path, encoding="utf-8") as fh:
-            raw = fh.read()
-    payload = json.loads(raw)
+        with open(path, "rb") as fh:
+            raw_bytes = fh.read(MAX_MINT_JSON_BYTES + 1)
+    if len(raw_bytes) > MAX_MINT_JSON_BYTES:
+        raise ValueError(f"mint JSON exceeds maximum {MAX_MINT_JSON_BYTES} bytes")
+    payload = json.loads(raw_bytes.decode("utf-8"))
     tok = str(payload.get("token", "")).strip()
     url = str(payload.get("internal_url", "")).strip()
     src = str(payload.get("source", "backup-archive-canary")).strip()
@@ -126,12 +135,13 @@ def main(argv=None) -> int:
         tok, url, src = load_mint_json(args.mint_json)
     else:
         tok, url, src = args.token.strip(), args.internal_url.strip(), args.source.strip()
+    host = args.host.strip()
     if not tok or not url:
         ap.error("provide either --mint-json or both --token and --internal-url")
-    if any(ch in tok + url + src + args.host for ch in ("\r", "\n", "'", '"')):
-        ap.error("control characters or quotes are not allowed in token/url/source/host")
+    if not TOKEN_RE.match(tok) or not SOURCE_RE.match(src) or not HOST_RE.match(host) or not URL_RE.match(url):
+        ap.error("token, source, host, or internal_url contains disallowed characters")
 
-    files = build_decoy_files(tok, url, src, args.host.strip())
+    files = build_decoy_files(tok, url, src, host)
     if args.format == "tar.gz":
         write_tar_gz(args.output, files)
     else:

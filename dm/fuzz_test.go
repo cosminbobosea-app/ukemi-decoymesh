@@ -65,12 +65,26 @@ func FuzzVerifyWebhookSignature(f *testing.F) {
 	sig := signWebhookPayload(sec, body, now)
 	f.Add(sec, body, sig)
 	f.Add(sec, body, "t=1700000000,v1=deadbeef,v1=deadbeef")
+	f.Add(sec, body, "t=-9223372036854775808,v1=deadbeef")
+	f.Add(sec, body, "t=9223372036854775807,v1=deadbeef")
 	f.Add([]byte{}, body, sig)
 	f.Add(sec, []byte("{}"), "")
 	f.Fuzz(func(t *testing.T, secret, payload []byte, header string) {
 		ok := verifyWebhookSignature(secret, payload, header, now, 5*time.Minute)
 		if ok && len(secret) == 0 {
 			t.Fatal("empty secret must never verify webhook signature")
+		}
+	})
+}
+
+func FuzzShellQuote(f *testing.F) {
+	for _, s := range []string{"", "plain", "$(id)", "`whoami`", "a'b'c", "a\"b$HOME"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		q := shellQuote(s)
+		if len(q) < 2 || q[0] != '\'' || q[len(q)-1] != '\'' {
+			t.Fatalf("shellQuote(%q) = %q not single-quoted", s, q)
 		}
 	})
 }

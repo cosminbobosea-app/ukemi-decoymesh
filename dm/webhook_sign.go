@@ -70,6 +70,9 @@ func validateWebhookURL(raw string) error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("WEBHOOK_URL must be a valid http:// or https:// URL")
 	}
+	if u.User != nil || u.Fragment != "" {
+		return fmt.Errorf("WEBHOOK_URL must not contain credentials or fragments")
+	}
 	return nil
 }
 
@@ -169,11 +172,9 @@ func verifyWebhookSignature(secret, body []byte, sigHeader string, now time.Time
 	if err != nil {
 		return false
 	}
-	diff := now.UTC().Unix() - ts
-	if diff < 0 {
-		diff = -diff
-	}
-	if time.Duration(diff)*time.Second > maxSkew {
+	nowSec := now.UTC().Unix()
+	maxSkewSec := int64(maxSkew / time.Second)
+	if ts < nowSec-maxSkewSec || ts > nowSec+maxSkewSec {
 		return false
 	}
 	gotMAC, err := hex.DecodeString(v1Hex)

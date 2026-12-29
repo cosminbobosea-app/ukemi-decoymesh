@@ -43,7 +43,7 @@ func renderCaddyConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow boo
 	b.WriteString("\t# Note: standard Caddy requires an optional rate-limiting plugin for edge 429 enforcement.\n")
 	b.WriteString("\thandle @decoy {\n")
 	b.WriteString("\t\trequest_body {\n")
-	b.WriteString("\t\t\tmax_size 4KB\n")
+	b.WriteString("\t\t\tmax_size 64KB\n")
 	b.WriteString("\t\t}\n")
 	b.WriteString("\t\treverse_proxy {$DECOY_ADDR} {\n")
 	b.WriteString("\t\t\theader_up X-Edge-Key {$EDGE_KEY}\n")

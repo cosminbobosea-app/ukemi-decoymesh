@@ -62,7 +62,7 @@ func renderTraefikConfWithPrefixes(prefixes []string, cfg *LuresConfig, shadow b
 	b.WriteString("        burst: 20\n")
 	b.WriteString("    decoy-buffering:\n")
 	b.WriteString("      buffering:\n")
-	b.WriteString("        maxRequestBodyBytes: 4096\n")
+	b.WriteString("        maxRequestBodyBytes: 65536\n")
 	b.WriteString("    decoy-headers:\n")
 	b.WriteString("      headers:\n")
 	b.WriteString("        customRequestHeaders:\n")

@@ -61,6 +61,14 @@ class TestMakeDecoyArchive(unittest.TestCase):
                     "--internal-url", "https://api.example.com/x",
                 ])
 
+    def test_rejects_oversized_mint_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            big = os.path.join(tmp, "big.json")
+            with open(big, "w", encoding="utf-8") as fh:
+                fh.write(" " * (gen.MAX_MINT_JSON_BYTES + 10))
+            with self.assertRaises(ValueError):
+                gen.load_mint_json(big)
+
 
 if __name__ == "__main__":
     unittest.main()

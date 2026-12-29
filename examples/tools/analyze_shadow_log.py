@@ -30,7 +30,10 @@ def parse_line(line: str):
         req = obj.get("request") if isinstance(obj.get("request"), dict) else obj
         ip = str(req.get("client_ip") or req.get("remote_ip") or obj.get("ClientHost") or "").strip()
         path = str(req.get("uri") or req.get("path") or obj.get("RequestPath") or "").split("?", 1)[0]
-        status = int(obj.get("status") or obj.get("DownstreamStatus") or 0)
+        try:
+            status = int(obj.get("status") or obj.get("DownstreamStatus") or 0)
+        except (ValueError, TypeError):
+            return None
         ua = ""
         headers = req.get("headers") if isinstance(req.get("headers"), dict) else {}
         if "User-Agent" in headers and headers["User-Agent"]:

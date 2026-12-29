@@ -142,14 +142,41 @@ func TestRunRotateCLIAllTargets(t *testing.T) {
 		t.Fatalf("rotate decoy failed: %v", err)
 	}
 	s := out.String()
-	if !strings.Contains(s, "export DECOY_SECRET_PREVIOUS=\""+oldDecoy+"\"") {
-		t.Fatalf("missing DECOY_SECRET_PREVIOUS promotion: %s", s)
+	if !strings.Contains(s, "export DECOY_SECRET_PREVIOUS='"+oldDecoy+"'") {
+		t.Fatalf("missing single-quoted DECOY_SECRET_PREVIOUS promotion: %s", s)
 	}
 	if !strings.Contains(s, "Dual decoy prefixes during overlap:") {
 		t.Fatalf("missing dual prefix notice: %s", s)
 	}
 	if !strings.Contains(s, "unset DECOY_SECRET_PREVIOUS") {
 		t.Fatalf("missing cleanup unset command: %s", s)
+	}
+	// Shell metacharacters must be single-quoted, never double-quoted.
+	evilEnv := filepath.Join(dir, "evil.env")
+	if err := os.WriteFile(evilEnv, []byte("DECOY_SECRET=$(id)'bad\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runRotateCLI(&out, "decoy", evilEnv); err != nil {
+		t.Fatalf("rotate evil env failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "export DECOY_SECRET_PREVIOUS='$(id)'\\''bad'") {
+		t.Fatalf("expected POSIX single-quoted escape, got: %s", out.String())
+	}
+	// Symlink target must be rejected even with -force.
+	symDir := filepath.Join(t.TempDir(), "sym")
+	if err := os.MkdirAll(symDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(dir, "victim.txt")
+	if err := os.WriteFile(victim, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(victim, filepath.Join(symDir, ".env")); err != nil {
+		t.Fatal(err)
+	}
+	if err := runInitCLI(&out, symDir, "nginx", true); err == nil {
+		t.Fatal("expected -init -force to refuse symlink target")
 	}
 	out.Reset()
 	if err := runRotateCLI(&out, "all", envPath); err != nil {

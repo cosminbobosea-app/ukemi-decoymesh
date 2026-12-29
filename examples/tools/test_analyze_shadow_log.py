@@ -21,6 +21,7 @@ class TestAnalyzeShadowLog(unittest.TestCase):
         sample = "\n".join([
             json.dumps({"request": {"client_ip": "203.0.113.5", "uri": "/.env?x=1", "headers": {"User-Agent": ["scanner"]}}, "status": 404}),
             json.dumps({"ClientHost": "203.0.113.6", "RequestPath": "/.git/config", "DownstreamStatus": 404, "request_User-Agent": "bot"}),
+            json.dumps({"request": {"uri": "/bad"}, "status": "not-an-int"}),
         ])
         rep = tool.analyze_lines(io.StringIO(sample))
         self.assertTrue(rep["safe_to_enforce"])
