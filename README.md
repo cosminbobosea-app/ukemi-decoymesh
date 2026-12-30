@@ -53,7 +53,7 @@ Internet -> Edge Proxy (Nginx / Caddy / Traefik)
 - **HMAC-signed webhooks & offline `morluto/rea` + Ghidra bridge:** Optional `WEBHOOK_SIGNING_SECRET` (`>= 32` chars) signs outbound payloads with `X-DecoyMesh-Signature` and `X-DecoyMesh-Event-ID` alongside `severity`, `ts`, and sanitized forensic fields (`method`, `path`, `ua`), verified on raw body bytes by `examples/webhooks/containment.py` (with optional `CONTAINMENT_LOG_PATH` audit sink; all Python relays cap concurrency at `32`). External offline contract and decoy overlay generation lives strictly outside `dm/` in [`examples/rea-ghidra/README.md`](examples/rea-ghidra/README.md).
 - **Stateless AES-256-GCM cursors & bounded resources:** Cursors bind key version, depth (`0..20`), expiry (`30m`), and `canary_id` with domain-separated keys; tampered, expired, or mismatched cursors fall back cleanly to `{"status":"ok","items":[]}` without leaking `session_state`. Opt-in `labyrinth.polymorphic: true` adds non-deterministic `crypto/rand` Fisher-Yates key/array shuffling while enforcing the same `[8 KiB, 32 KiB]` page size and `8 MiB/min` budget.
 
-Open hardening proposals and security research tracks live in [`docs/RESEARCH.md`](docs/RESEARCH.md).
+Open hardening proposals and security research tracks live in [`docs/RESEARCH.md`](docs/RESEARCH.md). Plain-language definitions of core terms live in [`docs/GLOSSARY.md`](docs/GLOSSARY.md).
 
 ## Performance & Benchmarks
 
