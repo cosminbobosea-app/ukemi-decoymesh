@@ -41,8 +41,13 @@ Plain-language definitions for core concepts, configuration fields, and security
 - **`route_prefix` / `token_prefix` / `response_headers`:** Pre-replay customization options in `lures.json` to align decoy prefixes, token formatting, and safe HTTP headers with the real application stack.
 - **`zone=decoy_replay`:** Separate Nginx `limit_req_zone` isolating confirmed replay/seeded-source paths from high-volume public decoy scans when `route_prefix` or `seeded_sources` is configured.
 
-## Verification & Supply Chain
+## Verification, Configuration & Generators
 
-- **`-init` / `-check` / `-rotate`:** Built-in onboarding CLI commands generating `chmod 600` starter bundles (`-init`), validating env/configs without binding a port (`-check`), and emitting safe single-quoted 3-step rotation commands (`-rotate`).
+- **`LURES_CONFIG` (`lures.json`):** Strict JSON configuration defining custom decoy routes, `seeded_sources`, `route_prefix`, `token_prefix`, `response_headers`, and `labyrinth` settings. Optional (defaults to built-in `/.env`, `/.git/config`, and `/mesh-<8-hex>/`) and can be generated with `./dm -init` or `examples/rea-ghidra/rea_to_decoymesh.py`.
+- **`fake-accounts.json` (`examples/lures/`):** Ready-to-use `LURES_CONFIG` pack serving synthetic service accounts (`@internal.example`) on `/admin/service-accounts.json` and `/api/v1/users/export` with verifiable `{{CANARY_TOKEN}}` credentials.
+- **`make_decoy_archive.py` (`examples/canaries/`):** Stdlib-only generator producing small, strictly benign `.tar.gz` or `.zip` decoy backup archives (`backup/dump.sql` with synthetic `api_tokens` and `users` tables, `backup/.env`, and `backup/.kubeconfig`) embedding a canary token from `./dm -mint`.
+- **`analyze_shadow_log.py` (`examples/tools/`):** Stdlib-only preflight analyzer parsing Nginx, Caddy, and Traefik `-shadow` access logs to flag `2xx`/`3xx` real-route collisions before enabling enforce mode.
+- **`rea_to_decoymesh.py` (`examples/rea-ghidra/`):** Offline converter turning `morluto/rea` + Ghidra Evidence JSON snapshots into strictly validated `policies.json` and `lures.json` drafts outside `dm/`.
+- **`-init` / `-check` / `-rotate`:** Built-in onboarding CLI commands generating `chmod 600` starter bundles (`-init`, including `lures.json` and `policies.json`), validating env/configs without binding a port (`-check`), and emitting safe single-quoted 3-step rotation commands (`-rotate`).
 - **`SLSA` build provenance / `SPDX SBOM`:** Cryptographic build attestation and Software Bill of Materials attached to release binaries and multi-arch GHCR container images.
 - **`govulncheck`:** Go vulnerability scanner checking reachable known CVEs across the standard library and module graph.
